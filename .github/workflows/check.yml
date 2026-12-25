@@ -1,0 +1,98 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # The oldest version the app supports, and the newest release.
+        python: ["3.11", "3.x"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install a virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xclip libtk8.6
+      - name: Show versions
+        shell: bash
+        run: |
+          python -c "import sys, tkinter; print('::notice::Python', sys.version.split()[0], 'with Tk', tkinter.Tcl().eval('info patchlevel'))"
+      - name: Unit tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -v 2>&1 | tee unit.log
+      - name: Window tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          display=""
+          if [ "$RUNNER_OS" = "Linux" ]; then display="xvfb-run -a"; fi
+          $display python -m unittest discover -s tests -p "smoke_*.py" -v 2>&1 | tee window.log
+      - name: Summarise
+        if: always()
+        shell: bash
+        run: |
+          echo "::notice::$(grep -h '^Ran ' unit.log window.log | tr '\n' ' ')"
+          failures=$(grep -h -A14 -E '^(ERROR|FAIL):' unit.log window.log | head -60 || true)
+          if [ -n "$failures" ]; then
+            # Encoded for GitHub. Variables because macOS ships an old bash.
+            percent='%25' newline='%0A'
+            failures=${failures//'%'/$percent}
+            failures=${failures//$'\r'/}
+            echo "::error title=Failed tests::${failures//$'\n'/$newline}"
+          fi
+
+  windows-build:
+    name: Windows build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller==6.22.3
+      - name: Build pwgen.exe
+        run: python -m PyInstaller --onefile --windowed --name pwgen app.py
+      - name: Start the program, then close it
+        shell: pwsh
+        run: |
+          $saved = "$env:APPDATA\pwgen\settings.json"
+          function Get-App { Get-Process pwgen -ErrorAction SilentlyContinue }
+          Start-Process .\dist\pwgen.exe
+          $window = $null
+          for ($i = 0; $i -lt 60 -and -not $window; $i++) {
+            Start-Sleep -Seconds 1
+            $window = Get-App | Where-Object MainWindowTitle -eq "Password Generator"
+          }
+          if (-not $window) {
+            $titles = (Get-App | ForEach-Object MainWindowTitle) -join ", "
+            Write-Output "::error::The app window did not appear. Window titles: $titles"
+            exit 1
+          }
+          $window.CloseMainWindow() | Out-Null
+          for ($i = 0; $i -lt 30 -and (Get-App); $i++) { Start-Sleep -Seconds 1 }
+          if (Get-App) { Write-Output "::error::The app did not close."; exit 1 }
+          if (-not (Test-Path $saved)) { Write-Output "::error::No settings in $saved"; exit 1 }
+          $size = [math]::Round((Get-Item .\dist\pwgen.exe).Length / 1MB, 1)
+          Write-Output "::notice::pwgen.exe ($size MB) opened its window, closed and saved its settings."

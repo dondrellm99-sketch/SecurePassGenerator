@@ -32,7 +32,17 @@ From this folder:
 
     python3 -m unittest discover -s tests -v
 
-The tests cover `generator.py` and need no display.
+The tests cover `generator.py` and need no display. On Windows use `py` in place
+of `python3`.
+
+A second set opens the real window. It **overwrites your clipboard**, so it only
+runs when asked for (Linux also needs `xclip`):
+
+    python3 -m unittest discover -s tests -p "smoke_*.py" -v
+
+GitHub runs both sets on Windows, macOS and Linux for every push to `main` and
+every pull request, and tries the Windows build. See
+`.github/workflows/check.yml`.
 
 ## Good to know
 
@@ -58,6 +68,8 @@ running the app. It cannot cross-compile, so build on each system you want to
 support:
 
     python3 -m pip install pyinstaller
+
+On Windows use `py -m pip install pyinstaller`.
 
 If pip reports an "externally managed environment" (Homebrew and many Linux
 systems), create a virtual environment first:
