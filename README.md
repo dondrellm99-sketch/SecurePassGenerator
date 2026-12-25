@@ -37,6 +37,7 @@ same way in all three, and the chosen mode is remembered.
   counts), chi-square uniformity of characters and words, PINs, passphrases,
   wordlist checks, crack-time estimates, architectural invariants, and
   `settings.py` clamping/security behavior.
+- `build_macos.py` — Builds the macOS app.
 - `docs/THREAT_MODEL.md` — adversaries, assumptions, and controls.
 - `tests/smoke_gui.py` — Optional real-window GUI and clipboard smoke tests.
 
@@ -173,12 +174,19 @@ python3 -m pip install pyinstaller
 - **Windows** (`dist\pwgen.exe`):
   `py -m PyInstaller --onefile --windowed --name pwgen --add-data "wordlists/eff_large_wordlist.txt:wordlists" app.py`
 - **macOS** (`dist/PasswordGenerator.app`):
-  `python3 -m PyInstaller --windowed --name PasswordGenerator --add-data "wordlists/eff_large_wordlist.txt:wordlists" app.py`
+  `python3 build_macos.py`
 - **macOS single binary** (`dist/pwgen`):
   `python3 -m PyInstaller --onefile --name pwgen --add-data "wordlists/eff_large_wordlist.txt:wordlists" app.py`
 
 `--add-data` puts the wordlist inside the build. Without it, passphrase mode
 reports that the wordlist could not be read.
 
-The single-file build was tested with PyInstaller 6.22.3 on macOS (Homebrew
-Python 3.15). The GitHub Actions check builds and starts the Windows version.
+On macOS, build the app with the script, not with PyInstaller directly.
+PyInstaller can mark the app with an older macOS SDK than your Python and Tk, and
+the window then opens blank. The script raises that version to match and signs
+the app again. The single binary gets the same older version and its window has
+not been checked, so prefer the app.
+
+The macOS app was checked on screen with PyInstaller 6.22.3, Homebrew Python
+3.15 and macOS 27. The GitHub Actions check builds and starts the Windows
+version.
