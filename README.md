@@ -94,6 +94,9 @@ and `"reduced_motion": true | false`.
 | Switch Obsidian / Swiss theme | `Ctrl+T` | `⌘T` |
 | Toggle reduced motion | `Ctrl+Shift+M` | `⌘⇧M` |
 
+On screens too short to show everything, such as 768 pixels high, the shortcut
+hints at the bottom are hidden and the outer margins are smaller.
+
 ## Configuration & security invariants
 
 - **Config path:** settings are saved atomically when closing the app to:

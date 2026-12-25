@@ -44,6 +44,8 @@ GENERATION_KEYS = frozenset(OPTION_FLAGS) | {
 MODE_CHOICES = (("password", "Password"), ("passphrase", "Passphrase"), ("pin", "PIN"))
 SEPARATOR_CHOICES = tuple((name, name.capitalize()) for name in generator.SEPARATORS)
 PIN_CHOICES = tuple((str(length), str(length)) for length in generator.PIN_LENGTHS)
+# Below this tallest possible window, the layout tightens so it all fits.
+SHORT_SCREEN = 700
 PIN_WARNING = "For systems that lock out repeated guesses. Not a password substitute."
 
 
@@ -964,6 +966,10 @@ class PasswordGeneratorApp:
         self._extra_buttons: list[FlatButton] = []
         self._segments: dict[str, dict[str, FlatButton]] = {}
 
+        # Screens too short for the whole window (768 pixels high, say) get smaller
+        # margins and no shortcut hints, so Advanced Policy is not cut off.
+        self.compact = root.maxsize()[1] < SHORT_SCREEN
+
         self._build_widgets()
         self.apply_theme()
 
@@ -1075,7 +1081,7 @@ class PasswordGeneratorApp:
         return row
 
     def _build_widgets(self) -> None:
-        self.main = tk.Frame(self.root, padx=18, pady=14, highlightthickness=0, borderwidth=0)
+        self.main = tk.Frame(self.root, padx=18, pady=6 if self.compact else 14, highlightthickness=0, borderwidth=0)
         self.main.pack(fill="both", expand=True)
         self.main.columnconfigure(0, minsize=524, weight=1)
 
@@ -1641,6 +1647,8 @@ class PasswordGeneratorApp:
             anchor="w",
         )
         self._shortcut_label.grid(row=1, column=0, sticky="ew", pady=(3, 0))
+        if self.compact:
+            self._shortcut_label.grid_remove()
         return footer
 
     # -- Shortcuts & Input Events --------------------------------------------

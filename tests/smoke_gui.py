@@ -59,8 +59,10 @@ class WindowTests(unittest.TestCase):
         self.open_window()
         self.addCleanup(self.close_window)
 
-    def open_window(self):
+    def open_window(self, tallest=None):
         self.root = tk.Tk()
+        if tallest:
+            self.root.maxsize(1024, tallest)  # pretend the screen is short
         self.root.report_callback_exception = lambda *e: self.errors.append(e[1])
         self.window = app.PasswordGeneratorApp(self.root, self.settings_file)
         self.root.update()
@@ -268,9 +270,11 @@ class WindowTests(unittest.TestCase):
         self.window.toggle_drawer()
         self.root.update()
         self.assert_nothing_cut_off("drawer opened")
+        self.assert_all_on_screen("drawer opened")
         for mode in ("pin", "passphrase", "password", "pin", "password"):
             self.click("mode", mode)
             self.assert_nothing_cut_off(mode)
+            self.assert_all_on_screen(mode)
             drawer = self.window._drawer_content.winfo_reqheight()
             self.assertEqual(self.window._drawer_clip.winfo_height(), drawer, mode)
 
@@ -281,11 +285,32 @@ class WindowTests(unittest.TestCase):
         self.put("show_passwords", True)
         self.assert_nothing_cut_off("long passphrases shown")
 
+    def assert_all_on_screen(self, when):
+        """With one result shown, a 768-pixel-high screen must hold everything."""
+        if self.root.winfo_screenheight() >= 768:
+            self.assertLessEqual(
+                self.root.winfo_reqheight(), self.root.maxsize()[1], when
+            )
+
+    def test_a_short_screen_drops_the_shortcut_hints_to_make_room(self):
+        def open_height():
+            self.put("reduced_motion", True)
+            self.window.toggle_drawer()
+            self.root.update()
+            return self.root.winfo_reqheight()
+
+        usual = open_height()
+        self.window.close()
+        self.open_window(tallest=645)
+        self.assertGreaterEqual(usual - open_height(), 30)
+        self.assertFalse(self.window._shortcut_label.winfo_ismapped())
+        self.assertTrue(self.window._status_label.winfo_ismapped())
+
     def assert_nothing_cut_off(self, when):
         """The window must become as tall as its contents, up to the screen."""
 
         def missing():
-            limit = self.root.winfo_screenheight() - 80
+            limit = min(self.root.winfo_screenheight() - 80, self.root.maxsize()[1])
             return min(self.root.winfo_reqheight(), limit) - self.root.winfo_height()
 
         at_once = missing()
