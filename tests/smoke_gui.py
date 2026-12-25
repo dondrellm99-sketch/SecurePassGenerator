@@ -17,6 +17,7 @@ import tempfile
 import time
 import tkinter as tk
 import unittest
+from unittest import mock
 from tkinter import font as tkfont
 
 import app
@@ -64,7 +65,9 @@ class WindowTests(unittest.TestCase):
         if tallest:
             self.root.maxsize(1024, tallest)  # pretend the screen is short
         self.root.report_callback_exception = lambda *e: self.errors.append(e[1])
-        self.window = app.PasswordGeneratorApp(self.root, self.settings_file)
+        screen = tallest + 80 if tallest else self.root.winfo_screenheight()
+        with mock.patch.object(tk.Misc, "winfo_screenheight", return_value=screen):
+            self.window = app.PasswordGeneratorApp(self.root, self.settings_file)
         self.root.update()
 
     def close_window(self):
