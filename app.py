@@ -1,6 +1,6 @@
 """Tkinter desktop window for the password generator. Run with: python app.py
 
-A quiet, flat engineering utility supporting dual toggleable themes (Matte
+A quiet, flat engineering utility supporting dual toggleable themes (Black +
 Forest Green and Crisp Swiss), live policy validation/regeneration, and
 restrained Tkinter motion that respects the persisted `reduced_motion` setting.
 """
@@ -60,8 +60,7 @@ class Theme:
     label: str
     bg: str
     surface: str
-    input_bg: str
-    hover: str
+    surface_alt: str
     border: str
     divider: str
     text: str
@@ -69,7 +68,8 @@ class Theme:
     dim: str
     accent: str
     accent_hover: str
-    accent_active: str
+    accent_pressed: str
+    accent_soft: str
     accent_text: str
     warn: str
     danger: str
@@ -91,22 +91,22 @@ THEMES: dict[str, Theme] = {
     "forest": Theme(
         name="forest",
         label="Forest",
-        bg="#111613",
-        surface="#18201B",
-        input_bg="#141A16",
-        hover="#202B24",
-        border="#2A362E",
-        divider="#222D26",
-        text="#E6EBE8",
-        muted="#93A399",
-        dim="#6E7F74",
-        accent="#3D7A57",
-        accent_hover="#498E66",
-        accent_active="#316346",
-        accent_text="#F2F7F4",
-        warn="#B8863B",
-        danger="#B84A4A",
-        strong="#3D7A57",
+        bg="#050605",
+        surface="#0B0D0C",
+        surface_alt="#111512",
+        border="#1E2B23",
+        divider="#16201A",
+        text="#F2F5F3",
+        muted="#8A9990",
+        dim="#5E6D64",
+        accent="#2E8B57",
+        accent_hover="#39A368",
+        accent_pressed="#236B43",
+        accent_soft="#13261B",
+        accent_text="#F2F5F3",
+        warn="#C48A2A",
+        danger="#C44545",
+        strong="#2E8B57",
         mono_ui=True,
     ),
     "swiss": Theme(
@@ -114,8 +114,7 @@ THEMES: dict[str, Theme] = {
         label="Swiss",
         bg="#F6F6F4",
         surface="#FFFFFF",
-        input_bg="#F6F6F4",
-        hover="#ECECE8",
+        surface_alt="#F6F6F4",
         border="#141414",
         divider="#DFDFD8",
         text="#141414",
@@ -123,7 +122,8 @@ THEMES: dict[str, Theme] = {
         dim="#767670",
         accent="#D61F26",
         accent_hover="#B8181E",
-        accent_active="#961318",
+        accent_pressed="#961318",
+        accent_soft="#ECECE8",
         accent_text="#FFFFFF",
         warn="#B45309",
         danger="#B91C1C",
@@ -516,22 +516,30 @@ class FlatButton(tk.Canvas):
             fg = t.dim
         elif self._variant == "primary":
             fill = (
-                t.accent_active
+                t.accent_pressed
                 if self._pressed
                 else (t.accent_hover if self._hovered else t.accent)
             )
             outline = t.text if self._focused else fill
             fg = t.accent_text
         elif self._variant == "selected":
-            fill = t.hover
+            fill = t.accent_soft
             outline = t.text if self._focused else t.accent
             fg = t.text
         elif self._variant == "ghost":
-            fill = t.hover if (self._hovered or self._pressed) else getattr(t, self._surface_key)
+            fill = (
+                t.surface_alt
+                if self._pressed
+                else (t.accent_soft if self._hovered else getattr(t, self._surface_key))
+            )
             outline = t.accent if self._focused else t.border
             fg = t.text if (self._hovered or self._confirming) else t.muted
         else:
-            fill = t.hover if (self._hovered or self._pressed) else t.surface
+            fill = (
+                t.surface_alt
+                if self._pressed
+                else (t.accent_soft if self._hovered else t.surface)
+            )
             outline = t.accent if self._focused else t.border
             fg = t.text
 
@@ -629,12 +637,13 @@ class FlatCheckbox(tk.Canvas):
 
         if self._hovered:
             self.create_rectangle(
-                0, 0, w - 1, h - 1, fill=t.hover, outline="", tags=("cb_hover",)
+                0, 0, w - 1, h - 1, fill=t.accent_soft, outline="", tags=("cb_hover",)
             )
 
         bx1, by1 = 4, round(cy - 7)
         bx2, by2 = bx1 + 14, by1 + 14
-        box_fill = t.accent if checked else t.input_bg
+        unchecked_bg = t.surface if self._surface_key == "surface_alt" else t.surface_alt
+        box_fill = t.accent if checked else unchecked_bg
         box_outline = t.accent if (checked or self._focused) else t.border
         self.create_rectangle(
             bx1, by1, bx2, by2, fill=box_fill, outline=box_outline, width=1, tags=("cb_box",)
@@ -777,7 +786,7 @@ class FlatSlider(tk.Canvas):
             cy - r,
             tx + r,
             cy + r,
-            fill=t.accent_active if self._dragging else (t.accent if self._focused else t.surface),
+            fill=t.accent_pressed if self._dragging else (t.accent_soft if self._focused else t.surface),
             outline=t.accent,
             width=1.5,
             tags=("slider_thumb",),
@@ -796,7 +805,7 @@ class FlatStrengthBar(tk.Canvas):
 
     def apply_theme(self, theme: Theme, _fonts: FontSet | None = None) -> None:
         self._theme = theme
-        self.configure(bg=theme.input_bg)
+        self.configure(bg=theme.surface_alt)
         self._redraw()
 
     def set_level(self, ratio: float, tone: str) -> None:
@@ -900,7 +909,7 @@ class DrawerHeader(tk.Canvas):
         t = self._theme
         cy = h / 2.0
 
-        fill = t.hover if self._hovered else t.surface
+        fill = t.accent_soft if self._hovered else (t.surface_alt if self._expanded else t.surface)
         outline = t.accent if self._focused else ""
         self.create_rectangle(
             0, 0, w - 1, h - 1, fill=fill, outline=outline, width=1 if outline else 0, tags=("drawer_bg",)
@@ -1217,7 +1226,7 @@ class PasswordGeneratorApp:
             variant="ghost",
             width=58,
             height=26,
-            surface_key="input_bg",
+            surface_key="surface_alt",
         )
         self.reveal_button.grid(row=0, column=1, sticky="e")
 
@@ -1524,7 +1533,7 @@ class PasswordGeneratorApp:
         self._drawer_divider.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
 
         # Password-only policy, hidden in the other modes
-        policy = self._frame(content)
+        policy = tk.Frame(content, highlightthickness=0, borderwidth=0)
         policy.grid(row=1, column=0, columnspan=2, sticky="ew")
         policy.columnconfigure(0, weight=1)
         policy.columnconfigure(1, weight=1)
@@ -1555,6 +1564,7 @@ class PasswordGeneratorApp:
             variant="ghost",
             width=56,
             height=26,
+            surface_key="surface_alt",
         )
         self._reset_sym_btn.grid(row=0, column=1, sticky="e")
 
@@ -1563,6 +1573,7 @@ class PasswordGeneratorApp:
             policy,
             self.vars["require_each"],  # type: ignore[arg-type]
             "Require one from each set",
+            surface_key="surface_alt",
         )
         self.require_check.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 10))
 
@@ -1570,6 +1581,7 @@ class PasswordGeneratorApp:
             policy,
             self.vars["allow_repeats"],  # type: ignore[arg-type]
             "Allow repeated characters",
+            surface_key="surface_alt",
         )
         self.repeats_check.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 10))
 
@@ -1599,6 +1611,7 @@ class PasswordGeneratorApp:
             variant="ghost",
             width=26,
             height=26,
+            surface_key="surface_alt",
         )
         self._qty_dec.pack(side="left")
 
@@ -1620,6 +1633,7 @@ class PasswordGeneratorApp:
             variant="ghost",
             width=26,
             height=26,
+            surface_key="surface_alt",
         )
         self._qty_inc.pack(side="left")
 
@@ -1654,6 +1668,7 @@ class PasswordGeneratorApp:
                 variant="ghost",
                 width=36,
                 height=26,
+                surface_key="surface_alt",
             )
             btn.pack(side="left", padx=(0, 4))
             self._clear_presets.append(btn)
@@ -1804,31 +1819,120 @@ class PasswordGeneratorApp:
         self.root.configure(bg=t.bg)
         self.main.configure(bg=t.bg)
 
-        # Configure ttk styles (batch scrollbar) cleanly from single-source tokens.
+        # Configure all ttk styles and state maps from single-source tokens.
         self._style.configure(
-            "Flat.Vertical.TScrollbar",
-            background=t.border,
-            troughcolor=t.bg,
+            "TButton",
+            background=t.surface,
+            foreground=t.text,
             bordercolor=t.border,
-            darkcolor=t.border,
             lightcolor=t.border,
-            arrowcolor=t.muted,
-            gripcount=0,
+            darkcolor=t.border,
+            focuscolor=t.accent,
+            borderwidth=1,
+            relief="flat",
+            font=f.button,
+        )
+        self._style.map(
+            "TButton",
+            background=[
+                ("disabled", t.surface),
+                ("pressed", t.accent_pressed),
+                ("active", t.accent_soft),
+            ],
+            foreground=[("disabled", t.dim)],
+            bordercolor=[("focus", t.accent), ("active", t.accent)],
+        )
+        self._style.configure(
+            "TCheckbutton",
+            background=t.surface,
+            foreground=t.text,
+            indicatorcolor=t.surface_alt,
+            focuscolor=t.accent,
+            font=f.label,
+        )
+        self._style.map(
+            "TCheckbutton",
+            background=[("active", t.accent_soft)],
+            foreground=[("disabled", t.dim)],
+            indicatorcolor=[("selected", t.accent), ("active", t.accent_hover)],
+        )
+        self._style.configure(
+            "TEntry",
+            fieldbackground=t.surface_alt,
+            foreground=t.text,
+            insertcolor=t.accent,
+            bordercolor=t.border,
+            lightcolor=t.border,
+            darkcolor=t.border,
+            selectbackground=t.accent,
+            selectforeground=t.accent_text,
             borderwidth=1,
             relief="flat",
         )
         self._style.map(
-            "Flat.Vertical.TScrollbar",
+            "TEntry",
+            fieldbackground=[("disabled", t.surface)],
+            foreground=[("disabled", t.dim)],
+            bordercolor=[("focus", t.accent)],
+        )
+        self._style.configure(
+            "Horizontal.TScale",
+            background=t.accent,
+            troughcolor=t.border,
+            bordercolor=t.border,
+            lightcolor=t.accent_hover,
+            darkcolor=t.accent_pressed,
+            gripcount=0,
+            relief="flat",
+        )
+        self._style.map(
+            "Horizontal.TScale",
             background=[
-                ("disabled", t.divider),
-                ("pressed", t.accent_active),
+                ("disabled", t.dim),
+                ("pressed", t.accent_pressed),
                 ("active", t.accent_hover),
             ],
-            arrowcolor=[
-                ("disabled", t.dim),
-                ("active", t.text),
-            ],
         )
+        self._style.configure(
+            "TLabelframe",
+            background=t.surface,
+            bordercolor=t.border,
+            lightcolor=t.border,
+            darkcolor=t.border,
+            borderwidth=1,
+            relief="solid",
+        )
+        self._style.configure(
+            "TLabelframe.Label",
+            background=t.surface,
+            foreground=t.muted,
+            font=f.section,
+        )
+        for sb_style in ("Flat.Vertical.TScrollbar", "Vertical.TScrollbar"):
+            self._style.configure(
+                sb_style,
+                background=t.border,
+                troughcolor=t.bg,
+                bordercolor=t.border,
+                darkcolor=t.border,
+                lightcolor=t.border,
+                arrowcolor=t.muted,
+                gripcount=0,
+                borderwidth=1,
+                relief="flat",
+            )
+            self._style.map(
+                sb_style,
+                background=[
+                    ("disabled", t.divider),
+                    ("pressed", t.accent_pressed),
+                    ("active", t.accent_hover),
+                ],
+                arrowcolor=[
+                    ("disabled", t.dim),
+                    ("active", t.text),
+                ],
+            )
 
         for frame in (self._header_bar, self._header_right, self._footer, self._footer_top):
             frame.configure(bg=t.bg)
@@ -1855,8 +1959,14 @@ class PasswordGeneratorApp:
             self.results,
             self._length_row,
             self._length_stepper,
+        ):
+            frame.configure(bg=t.surface)
+
+        # Subtle inset drawer surface (surface_alt)
+        for frame in (
             self._drawer_clip,
             self._drawer_content,
+            self._policy_frame,
             self._sym_row,
             self._drawer_bottom,
             self._qty_box,
@@ -1864,10 +1974,10 @@ class PasswordGeneratorApp:
             self._clr_box,
             self._clr_ctrl,
         ):
-            frame.configure(bg=t.surface)
+            frame.configure(bg=t.surface_alt)
 
         self._controls_divider.configure(bg=t.divider)
-        self._drawer_divider.configure(bg=t.divider)
+        self._drawer_divider.configure(bg=t.border)
 
         for frame in self._surface_frames:
             frame.configure(bg=t.surface)
@@ -1883,14 +1993,14 @@ class PasswordGeneratorApp:
         self._entropy_label.configure(bg=t.surface, font=f.small)
 
         self._password_well.configure(
-            bg=t.input_bg,
+            bg=t.surface_alt,
             highlightbackground=t.border,
             highlightcolor=t.accent,
         )
         self.vault_entry.configure(
-            bg=t.input_bg,
-            readonlybackground=t.input_bg,
-            disabledbackground=t.input_bg,
+            bg=t.surface_alt,
+            readonlybackground=t.surface_alt,
+            disabledbackground=t.surface_alt,
             fg=t.text,
             insertbackground=t.accent,
             selectbackground=t.accent,
@@ -1901,10 +2011,10 @@ class PasswordGeneratorApp:
         self.strength_bar.apply_theme(t, f)
         for entry, label in self._wraps:
             font = f.vault if entry is self.vault_entry else f.mono
-            label.configure(bg=t.input_bg, fg=t.text, font=font)
+            label.configure(bg=t.surface_alt, fg=t.text, font=font)
 
-        self._error_box.configure(bg=t.input_bg, highlightbackground=t.danger, highlightcolor=t.danger)
-        self._error_label.configure(bg=t.input_bg, fg=t.danger, font=f.small)
+        self._error_box.configure(bg=t.surface_alt, highlightbackground=t.danger, highlightcolor=t.danger)
+        self._error_label.configure(bg=t.surface_alt, fg=t.danger, font=f.small)
 
         for btn in (
             self.copy_button,
@@ -1918,19 +2028,28 @@ class PasswordGeneratorApp:
         ):
             btn.apply_theme(t, f)
 
-        for lbl in (self._length_label, self._sym_label, self._qty_label, self._clr_label):
-            lbl.configure(bg=t.surface, fg=t.muted, font=f.small)
+        self._length_label.configure(bg=t.surface, fg=t.muted, font=f.small)
+        for lbl in (self._sym_label, self._qty_label, self._clr_label):
+            lbl.configure(bg=t.surface_alt, fg=t.muted, font=f.small)
 
-        for entry in (
-            self.length_entry,
-            self.words_entry,
-            self.symbols_entry,
-            self.quantity_entry,
-            self.clear_entry,
-        ):
+        for entry in (self.length_entry, self.words_entry):
             entry.configure(
-                bg=t.input_bg,
+                bg=t.surface_alt,
                 disabledbackground=t.surface,
+                fg=t.text,
+                disabledforeground=t.dim,
+                insertbackground=t.accent,
+                selectbackground=t.accent,
+                selectforeground=t.accent_text,
+                highlightbackground=t.border,
+                highlightcolor=t.accent,
+                font=f.mono,
+            )
+
+        for entry in (self.symbols_entry, self.quantity_entry, self.clear_entry):
+            entry.configure(
+                bg=t.surface,
+                disabledbackground=t.surface_alt,
                 fg=t.text,
                 disabledforeground=t.dim,
                 insertbackground=t.accent,
@@ -1952,13 +2071,13 @@ class PasswordGeneratorApp:
 
         self.drawer_header.apply_theme(t, f)
 
-        self.canvas.configure(bg=t.input_bg, highlightbackground=t.border, highlightcolor=t.border)
+        self.canvas.configure(bg=t.surface_alt, highlightbackground=t.border, highlightcolor=t.border)
         for row_frame, idx_lbl, row_entry, row_btn in self._batch_rows:
-            row_frame.configure(bg=t.input_bg)
-            idx_lbl.configure(bg=t.input_bg, fg=t.dim, font=f.small)
+            row_frame.configure(bg=t.surface_alt)
+            idx_lbl.configure(bg=t.surface_alt, fg=t.dim, font=f.small)
             row_entry.configure(
-                bg=t.input_bg,
-                readonlybackground=t.input_bg,
+                bg=t.surface_alt,
+                readonlybackground=t.surface_alt,
                 fg=t.text,
                 selectbackground=t.accent,
                 selectforeground=t.accent_text,
@@ -2329,14 +2448,14 @@ class PasswordGeneratorApp:
             t = self.theme
             f = self.fonts
             for idx, password in enumerate(extras, start=2):
-                row_frame = tk.Frame(self.results, bg=t.input_bg, padx=8, pady=3)
+                row_frame = tk.Frame(self.results, bg=t.surface_alt, padx=8, pady=3)
                 row_frame.grid(row=idx - 2, column=0, columnspan=2, sticky="ew")
                 row_frame.columnconfigure(1, weight=1)
 
                 num_lbl = tk.Label(
                     row_frame,
                     text=f"{idx:02d}",
-                    bg=t.input_bg,
+                    bg=t.surface_alt,
                     fg=t.dim,
                     font=f.small,
                     width=3,
@@ -2347,8 +2466,8 @@ class PasswordGeneratorApp:
                 entry = tk.Entry(
                     row_frame,
                     font=f.mono,
-                    bg=t.input_bg,
-                    readonlybackground=t.input_bg,
+                    bg=t.surface_alt,
+                    readonlybackground=t.surface_alt,
                     fg=t.text,
                     selectbackground=t.accent,
                     selectforeground=t.accent_text,
@@ -2361,7 +2480,7 @@ class PasswordGeneratorApp:
                 entry.bind("<MouseWheel>", self._on_entry_wheel)
                 entry.grid(row=0, column=1, sticky="ew", padx=(4, 8))
                 wrap = self._wrapping_label(row_frame)
-                wrap.configure(bg=t.input_bg, fg=t.text, font=f.mono)
+                wrap.configure(bg=t.surface_alt, fg=t.text, font=f.mono)
                 wrap.grid(row=0, column=1, sticky="ew", padx=(4, 8))
                 wrap.grid_remove()
                 self._wraps.append((entry, wrap))
@@ -2374,7 +2493,7 @@ class PasswordGeneratorApp:
                     variant="ghost",
                     width=54,
                     height=22,
-                    surface_key="input_bg",
+                    surface_key="surface_alt",
                 )
                 copy_btn._command = lambda val=password, btn=copy_btn: self._copy_from_row(val, btn)
                 copy_btn.apply_theme(t, f)

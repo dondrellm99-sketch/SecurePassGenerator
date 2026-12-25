@@ -105,7 +105,11 @@ def _coerce_bool(value: object, default: bool) -> bool:
 
 
 def normalize_theme(value: object) -> str:
-    """Normalize any stored theme value: 'swiss' stays 'swiss'; everything else -> 'forest'."""
+    """Normalize any stored theme value to 'forest' or 'swiss'.
+
+    Maps 'obsidian', 'forest', 'black_forest', '', None, and any unknown value
+    to 'forest', while preserving 'swiss' as 'swiss'.
+    """
     if isinstance(value, str) and value.strip().lower() == "swiss":
         return "swiss"
     return "forest"

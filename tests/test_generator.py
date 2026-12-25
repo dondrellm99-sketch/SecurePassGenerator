@@ -521,7 +521,17 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(loaded["theme"], "forest")
         self.assertIs(loaded["reduced_motion"], False)
 
-        for fallback_theme in ("obsidian", "forest", "", None, "dark", "light", "neon", 123):
+        for fallback_theme in (
+            "obsidian",
+            "forest",
+            "black_forest",
+            "",
+            None,
+            "dark",
+            "light",
+            "neon",
+            123,
+        ):
             self.assertEqual(
                 settings.sanitize_settings({"theme": fallback_theme})["theme"],
                 "forest",

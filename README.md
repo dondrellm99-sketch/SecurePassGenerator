@@ -71,10 +71,12 @@ On Windows, use `py app.py`.
 Preferences are persisted in `settings.json` as `"theme": "forest" | "swiss"`
 and `"reduced_motion": true | false`.
 
-- **Matte Forest Green (`forest`):** flat forest dark canvas (`#111613`), card
-  surface (`#18201B`), `1px` hairline borders (`#2A362E`), primary ink
-  (`#E6EBE8`), muted text (`#93A399`), and matte forest accent (`#3D7A57`) used
-  sparingly for active focus, selection, and the primary Copy CTA.
+- **Black + Forest Green (`forest`):** near-pure black canvas (`#050605`),
+  dark card surface (`#0B0D0C`), inset/drawer surface (`#111512`), `1px`
+  hairline borders (`#1E2B23`), high-contrast off-white ink (`#F2F5F3`), muted
+  text (`#8A9990`), and forest green accent (`#2E8B57`, hover `#39A368`,
+  pressed `#236B43`, soft tint `#13261B`) used sparingly for active focus,
+  selection, and the primary Copy CTA.
 - **Crisp Swiss (`swiss`):** off-white canvas (`#F6F6F4`), crisp white cards
   (`#FFFFFF`), `1px` hairline rules (`#141414`), primary ink (`#141414`), and
   Swiss red (`#D61F26`) used sparingly for active focus and the primary Copy CTA.
