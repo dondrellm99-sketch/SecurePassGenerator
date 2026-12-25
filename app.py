@@ -968,7 +968,10 @@ class PasswordGeneratorApp:
 
         # Screens too short for the whole window (768 pixels high, say) get smaller
         # spacing and no shortcut hints, so Advanced Policy is not cut off.
-        self.compact = root.maxsize()[1] < SHORT_SCREEN
+        # Both are asked: Windows can report a generous maximum before the window
+        # is shown, and the screen height alone misses a tall taskbar or Dock.
+        room = min(root.maxsize()[1], root.winfo_screenheight() - 80)
+        self.compact = room < SHORT_SCREEN
 
         self._build_widgets()
         self.apply_theme()

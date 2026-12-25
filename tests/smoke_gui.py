@@ -289,7 +289,9 @@ class WindowTests(unittest.TestCase):
         """With one result shown, a 768-pixel-high screen must hold everything."""
         if self.root.winfo_screenheight() >= 768:
             self.assertLessEqual(
-                self.root.winfo_reqheight(), self.root.maxsize()[1], when
+                self.root.winfo_reqheight(),
+                self.root.maxsize()[1],
+                f"{when}, short layout {self.window.compact}",
             )
 
     def test_a_short_screen_drops_the_shortcut_hints_to_make_room(self):
