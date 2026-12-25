@@ -14,6 +14,8 @@ MIN_LENGTH = 4
 MAX_LENGTH = 128
 MIN_QUANTITY = 1
 MAX_QUANTITY = 20
+# Rejection-sampling budget for "require one from each set" (see generate_password).
+MAX_ATTEMPTS = 10_000
 
 DEFAULT_SYMBOLS = string.punctuation
 
@@ -193,28 +195,46 @@ def _check(options: Options) -> None:
         raise GeneratorError(problem)
 
 
+def _draw(allow_repeats: bool, pool: str, length: int) -> str:
+    """Return a uniformly random string from the pool.
+
+    With repeats, every position is independent. Without repeats, each draw
+    removes its character from the pool, so every ordering is equally likely.
+    """
+    if allow_repeats:
+        return "".join(secrets.choice(pool) for _ in range(length))
+    remaining = list(pool)
+    chosen: list[str] = []
+    for _ in range(length):
+        chosen.append(remaining.pop(secrets.randbelow(len(remaining))))
+    return "".join(chosen)
+
+
+def _covers_every_set(candidate: str, sets: list[str]) -> bool:
+    """Return True if the candidate has at least one character from each set."""
+    return all(any(char in characters for char in candidate) for characters in sets)
+
+
 def generate_password(options: Options) -> str:
-    """Return one random password. Raise GeneratorError if that is impossible."""
+    """Return one random password. Raise GeneratorError if that is impossible.
+
+    Uniform over valid passwords. Drawing from the whole pool and rejecting any
+    candidate that misses a required set gives every valid password the same
+    chance. The earlier method (pick the required characters first, then
+    shuffle) was not: in a tested configuration it made some valid passwords
+    33% more likely than others.
+    """
     _check(options)
     sets = build_sets(options)
-    available = list("".join(sets))
-    chosen: list[str] = []
-
-    def take(source: str | list[str]) -> None:
-        char = secrets.choice(source)
-        chosen.append(char)
-        if not options.allow_repeats:
-            available.remove(char)
-
-    if options.require_each:
-        for characters in sets:
-            take(characters)
-    while len(chosen) < options.length:
-        take(available)
-    if options.require_each:
-        # Otherwise the required characters would always come first.
-        secrets.SystemRandom().shuffle(chosen)
-    return "".join(chosen)
+    pool = "".join(sets)
+    for _ in range(MAX_ATTEMPTS):
+        candidate = _draw(options.allow_repeats, pool, options.length)
+        if not options.require_each or _covers_every_set(candidate, sets):
+            return candidate
+    # Measured worst case over the allowed settings: about 1 in 97 draws is
+    # accepted (length 4, four sets, one symbol). The chance of 10,000 misses
+    # in a row is about e^-103, so this line is effectively unreachable.
+    raise GeneratorError("Could not build a password with these settings.")
 
 
 def generate_passwords(options: Options, quantity: int = 1) -> list[str]:
@@ -230,20 +250,90 @@ def generate_passwords(options: Options, quantity: int = 1) -> list[str]:
     return [generate_password(options) for _ in range(quantity)]
 
 
-def estimate_entropy(options: Options) -> float:
-    """Return the estimated entropy, in bits, of one password.
+def count_passwords(options: Options) -> int:
+    """Return the exact number of distinct valid passwords for these options.
 
-    With repeats: length * log2(pool size). Without repeats: log2 of the exact
-    number of permutations.
-
-    Assumption: "require one from each set" is ignored here. It rules out some
-    passwords, so the estimate is a little high, mostly at short lengths.
+    The sets are disjoint, so inclusion-exclusion gives the count exactly. For
+    each subset S of the required sets, the passwords that avoid every set in S
+    number (N - sum of |S|)^length with repeats, or P(N - sum of |S|, length)
+    without. Alternating sums over all subsets leave the passwords that use
+    every set at least once.
     """
     _check(options)
-    pool_size = len(build_pool(options))
-    if options.allow_repeats:
-        return options.length * math.log2(pool_size)
-    return math.log2(math.perm(pool_size, options.length))
+    sizes = [len(characters) for characters in build_sets(options)]
+    pool_size = sum(sizes)
+    # Without "require one from each", no inclusion-exclusion is needed.
+    masks = range(1 << len(sizes)) if options.require_each else [0]
+    total = 0
+    for mask in masks:
+        removed = sum(size for bit, size in enumerate(sizes) if mask >> bit & 1)
+        sign = -1 if bin(mask).count("1") % 2 else 1
+        available = pool_size - removed
+        if options.allow_repeats:
+            ways = available**options.length
+        else:
+            ways = math.perm(available, options.length)
+        total += sign * ways
+    return total
+
+
+def estimate_entropy(options: Options) -> float:
+    """Return the entropy, in bits, of one password drawn from these options.
+
+    This is log2 of the exact count from count_passwords, so it accounts for
+    "require one from each set" and for "no repeated characters".
+    """
+    return math.log2(count_passwords(options))
+
+
+# Guesses per second for each attacker. Order-of-magnitude assumptions, not
+# measurements. Change them in docs/THREAT_MODEL.md when the threat model does.
+ATTACK_MODELS: tuple[tuple[str, float], ...] = (
+    ("Online, rate-limited", 10.0),
+    ("Offline, slow hash (bcrypt-class)", 1e4),
+    ("Offline, fast hash (GPU rig, MD5/SHA-class)", 1e11),
+)
+
+SECONDS_PER_MINUTE = 60
+SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE
+SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR
+SECONDS_PER_YEAR = 365.25 * SECONDS_PER_DAY
+
+
+def expected_crack_seconds(count: int, guesses_per_second: float) -> float:
+    """Return the expected time to find a password by exhaustive guessing.
+
+    A guesser who tries candidates in random order finds the password after
+    about half the space, so the expected number of guesses is count / 2.
+    """
+    if count < 1 or guesses_per_second <= 0:
+        raise ValueError("count and guesses_per_second must be positive")
+    return count / 2 / guesses_per_second
+
+
+def format_duration(seconds: float) -> str:
+    """Return a short, human-readable duration such as "about 3 days"."""
+    if not math.isfinite(seconds):
+        return "unknown"
+    if seconds < 1:
+        return "under 1 second"
+    for size, name in (
+        (SECONDS_PER_YEAR, "year"),
+        (SECONDS_PER_DAY, "day"),
+        (SECONDS_PER_HOUR, "hour"),
+        (SECONDS_PER_MINUTE, "minute"),
+    ):
+        if seconds >= size:
+            value = seconds / size
+            if value >= 1e6:
+                exponent = int(math.log10(value))
+                mantissa = value / 10**exponent
+                return f"about {mantissa:.1f} × 10^{exponent} {name}s"
+            rounded = round(value)
+            plural = "" if rounded == 1 else "s"
+            return f"about {rounded:,} {name}{plural}"
+    rounded = round(seconds)
+    return f"about {rounded} second{'' if rounded == 1 else 's'}"
 
 
 def strength_label(bits: float) -> str:

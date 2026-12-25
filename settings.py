@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "allow_repeats": True,
     "quantity": 1,
     "clear_seconds": 30,
-    "show_passwords": True,
+    "show_passwords": False,
     "theme": "obsidian",
     "reduced_motion": False,
 }

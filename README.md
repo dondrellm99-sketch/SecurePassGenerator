@@ -16,8 +16,10 @@ access, and no password persistence.
   JSON in the platform config directory, applying Postel's law to clamp or
   default partial, corrupt, or out-of-range values safely.
 - `tests/test_generator.py` — `unittest` suite covering pool construction,
-  constraints, impossible settings, entropy estimation, architectural
+  constraints, impossible settings, exact entropy (checked against brute-force
+  counts), chi-square uniformity, crack-time estimates, architectural
   invariants, and `settings.py` clamping/security behavior.
+- `docs/THREAT_MODEL.md` — adversaries, assumptions, and controls.
 - `tests/smoke_gui.py` — Optional real-window GUI and clipboard smoke tests.
 
 ## Requirements
@@ -90,9 +92,19 @@ and `"reduced_motion": true | false`.
 - **Custom symbols & look-alikes:** custom symbols ignore spaces, control
   characters, duplicates, and glyphs already provided by other enabled classes.
   Enabling ambiguous exclusion removes ``0 O o 1 l I | ` ' "``.
-- **Strength estimate:** computed as `length * log2(pool_size)` with repeats,
-  or `log2(P(pool_size, length))` without repeats (`< 60` bits weak, `60–89.9`
-  fair, `>= 90` strong).
+- **Uniform sampling:** every valid password is equally likely. Passwords are
+  drawn from the whole pool, and any draw missing a required set is rejected.
+  Earlier versions chose the required characters first and then shuffled. In
+  one tested configuration (length 4, two required sets) that made some valid
+  passwords 33% more likely than others.
+- **Strength estimate:** log2 of the exact number of valid passwords, computed
+  by inclusion-exclusion over the required sets, so it accounts for "require
+  one from each" and "no repeats". Labels: `< 60` bits weak, `60–89.9` fair,
+  `>= 90` strong. Earlier versions ignored the required-set rule. At length 4
+  with four required sets they overstated entropy by about 6.6 bits, which is
+  the worst case across the settings the UI allows.
+- **Threat model:** see `docs/THREAT_MODEL.md` for adversaries, assumptions,
+  and the controls that address them.
 
 ## Test
 

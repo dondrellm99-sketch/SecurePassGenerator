@@ -6,6 +6,8 @@ Run: python -m unittest discover -s tests -v
 from __future__ import annotations
 
 import ast
+import collections
+import itertools
 import json
 import math
 import os
@@ -352,9 +354,20 @@ class EntropyTests(unittest.TestCase):
         self.assertAlmostEqual(
             generator.estimate_entropy(lowercase), 75.207035, places=5
         )
-        # 8 characters from all 94: 8 * log2(94) = 8 * 6.554588852 = 52.436711
+        # 8 characters from all 94 with every class required. The naive formula
+        # 8 * log2(94) = 52.436711 counts passwords that omit a class, which the
+        # generator never produces. The exact count is 51.318288 bits.
+        sizes = [26, 26, 10, 32]
+        exact = sum(
+            (-1) ** len(subset) * (94 - sum(subset)) ** 8
+            for mask in range(16)
+            for subset in [[s for bit, s in enumerate(sizes) if mask >> bit & 1]]
+        )
         self.assertAlmostEqual(
-            generator.estimate_entropy(Options(length=8)), 52.436711, places=5
+            generator.estimate_entropy(Options(length=8)), math.log2(exact), places=9
+        )
+        self.assertAlmostEqual(
+            generator.estimate_entropy(Options(length=8)), 51.318288, places=5
         )
         # 4 characters from a 4-symbol pool: 4 * 2 = 8 bits exactly
         symbols = Options(
@@ -553,6 +566,168 @@ class SettingsTests(unittest.TestCase):
                 settings.settings_path(),
                 pathlib.Path.home() / ".config" / "pwgen" / "settings.json",
             )
+
+
+# Digits without 0 and 1 (the look-alikes), plus one symbol: 9 characters.
+SAFE_DIGITS = "23456789"
+SYMBOL = "!"
+
+
+def brute_force_count(groups, length, allow_repeats, require_each):
+    """Count valid passwords by listing every candidate. Written independently."""
+    alphabet = "".join(groups)
+    total = 0
+    for candidate in itertools.product(alphabet, repeat=length):
+        if not allow_repeats and len(set(candidate)) != length:
+            continue
+        if require_each and not all(
+            any(char in group for char in candidate) for group in groups
+        ):
+            continue
+        total += 1
+    return total
+
+
+class UniformityTests(unittest.TestCase):
+    """Chi-square checks that every valid password is equally likely.
+
+    The configuration has 9 usable characters (digits and one symbol), so the
+    counts are small enough to test on. The threshold sits about five standard
+    deviations above the chi-square mean, so a correct sampler virtually never
+    fails it.
+    """
+
+    SAMPLES = 120_000
+
+    def assert_uniform(self, options, groups, length, allow_repeats):
+        valid = [
+            "".join(candidate)
+            for candidate in itertools.product("".join(groups), repeat=length)
+            if (allow_repeats or len(set(candidate)) == length)
+            and all(any(char in group for char in candidate) for group in groups)
+        ]
+        counts = collections.Counter(
+            generator.generate_password(options) for _ in range(self.SAMPLES)
+        )
+        self.assertFalse(set(counts) - set(valid), "generated an invalid password")
+        expected = self.SAMPLES / len(valid)
+        chi_square = sum(
+            (counts.get(candidate, 0) - expected) ** 2 / expected for candidate in valid
+        )
+        degrees = len(valid) - 1
+        self.assertLess(chi_square, degrees + 5 * math.sqrt(2 * degrees))
+
+    def test_required_sets_with_repeats_are_uniform(self):
+        options = Options(
+            length=4,
+            uppercase=False,
+            lowercase=False,
+            digits=True,
+            symbols=True,
+            custom_symbols=SYMBOL,
+            exclude_ambiguous=True,
+        )
+        self.assert_uniform(options, [SAFE_DIGITS, SYMBOL], 4, allow_repeats=True)
+
+    def test_required_sets_without_repeats_are_uniform(self):
+        options = Options(
+            length=4,
+            uppercase=False,
+            lowercase=False,
+            digits=True,
+            symbols=True,
+            custom_symbols=SYMBOL,
+            exclude_ambiguous=True,
+            allow_repeats=False,
+        )
+        self.assert_uniform(options, [SAFE_DIGITS, SYMBOL], 4, allow_repeats=False)
+
+
+class ExactEntropyTests(unittest.TestCase):
+    """Entropy must equal log2 of the number of distinct valid passwords."""
+
+    def check(self, options, groups, length, allow_repeats, require_each):
+        expected = math.log2(
+            brute_force_count(groups, length, allow_repeats, require_each)
+        )
+        self.assertAlmostEqual(generator.estimate_entropy(options), expected, places=9)
+
+    def test_required_sets_with_repeats(self):
+        options = Options(
+            length=4,
+            uppercase=False,
+            lowercase=False,
+            digits=True,
+            symbols=True,
+            custom_symbols=SYMBOL,
+            exclude_ambiguous=True,
+        )
+        self.check(options, [SAFE_DIGITS, SYMBOL], 4, True, True)
+
+    def test_required_sets_without_repeats(self):
+        options = Options(
+            length=4,
+            uppercase=False,
+            lowercase=False,
+            digits=True,
+            symbols=True,
+            custom_symbols=SYMBOL,
+            exclude_ambiguous=True,
+            allow_repeats=False,
+        )
+        self.check(options, [SAFE_DIGITS, SYMBOL], 4, False, True)
+
+    def test_sets_not_required(self):
+        options = Options(
+            length=5,
+            uppercase=False,
+            lowercase=False,
+            digits=True,
+            symbols=True,
+            custom_symbols="!?",
+            require_each=False,
+        )
+        self.check(options, [string.digits, "!?"], 5, True, False)
+
+
+class DefaultsTests(unittest.TestCase):
+    def test_passwords_are_masked_by_default(self):
+        self.assertFalse(settings.DEFAULTS["show_passwords"])
+
+
+class CrackTimeTests(unittest.TestCase):
+    def test_expected_guesses_is_half_the_space(self):
+        self.assertEqual(generator.expected_crack_seconds(2**10, 1.0), 512.0)
+        self.assertEqual(generator.expected_crack_seconds(2**20, 2**10), 512.0)
+
+    def test_invalid_inputs_are_rejected(self):
+        with self.assertRaises(ValueError):
+            generator.expected_crack_seconds(0, 1.0)
+        with self.assertRaises(ValueError):
+            generator.expected_crack_seconds(10, 0)
+
+    def test_attack_models_are_ordered_from_slowest_to_fastest(self):
+        rates = [rate for _, rate in generator.ATTACK_MODELS]
+        self.assertEqual(rates, sorted(rates))
+
+    def test_format_duration_units(self):
+        cases = {
+            0.5: "under 1 second",
+            1: "about 1 second",
+            60: "about 1 minute",
+            90: "about 2 minutes",
+            5 * 3600: "about 5 hours",
+            3 * 86400: "about 3 days",
+            generator.SECONDS_PER_YEAR: "about 1 year",
+            generator.SECONDS_PER_YEAR * 1234: "about 1,234 years",
+            generator.SECONDS_PER_YEAR * 1e9: "about 1.0 × 10^9 years",
+        }
+        for seconds, text in cases.items():
+            self.assertEqual(generator.format_duration(seconds), text, seconds)
+
+    def test_format_duration_handles_non_finite_values(self):
+        self.assertEqual(generator.format_duration(float("inf")), "unknown")
+        self.assertEqual(generator.format_duration(float("nan")), "unknown")
 
 
 if __name__ == "__main__":
