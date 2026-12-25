@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "SecurePassGenerator",
+  "version": "1.0.0",
+  "description": "Local CSPRNG password and PIN generator with Matte Forest Green and Crisp Swiss themes. Stores settings only, never passwords.",
+  "permissions": ["storage"],
+  "action": {
+    "default_title": "SecurePassGenerator",
+    "default_popup": "popup.html"
+  }
+}

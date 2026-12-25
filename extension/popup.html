@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="forest">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SecurePassGenerator</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <h1 class="app-title">SecurePassGenerator</h1>
+      <div class="header-actions">
+        <button type="button" id="motion-toggle" class="btn btn-ghost btn-sm" aria-pressed="false">Motion</button>
+        <button type="button" id="theme-toggle" class="btn btn-ghost btn-sm" aria-label="Switch theme">Forest</button>
+      </div>
+    </header>
+
+    <div class="mode-bar" role="tablist" aria-label="Generation mode">
+      <button type="button" id="mode-password" class="mode-tab" role="tab" aria-selected="true" data-mode="password">Password</button>
+      <button type="button" id="mode-pin" class="mode-tab" role="tab" aria-selected="false" data-mode="pin">PIN</button>
+    </div>
+
+    <section class="card vault-card" aria-label="Generated secret">
+      <div class="meta-row">
+        <span id="output-heading" class="section-label">PASSWORD</span>
+        <span id="entropy-readout" class="entropy-readout" aria-live="polite"></span>
+      </div>
+
+      <div class="output-well">
+        <input
+          type="password"
+          id="output-field"
+          class="output-input"
+          readonly
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Generated password"
+        >
+        <button type="button" id="reveal-toggle" class="btn btn-ghost btn-sm">Show</button>
+      </div>
+
+      <div id="strength-track" class="strength-track" aria-hidden="true">
+        <div id="strength-fill" class="strength-fill"></div>
+      </div>
+
+      <div id="pin-warning" class="notice notice-warn" role="note" hidden>
+        PINs have a tiny keyspace and rely entirely on the target system locking out repeated guesses.
+      </div>
+
+      <div id="error-banner" class="notice notice-danger" role="alert" hidden></div>
+
+      <div class="action-row">
+        <button type="button" id="copy-btn" class="btn btn-primary">Copy</button>
+        <button type="button" id="regen-btn" class="btn btn-secondary">Regenerate</button>
+      </div>
+
+      <div id="batch-container" class="batch-list" hidden aria-label="Additional generated secrets"></div>
+    </section>
+
+    <section id="password-controls" class="card controls-card" aria-label="Password options">
+      <div class="length-row">
+        <label for="length-number" class="field-label">Length</label>
+        <input type="range" id="length-slider" class="range-input" min="4" max="128" value="16" aria-label="Password length slider">
+        <input type="number" id="length-number" class="num-input" min="4" max="128" value="16" inputmode="numeric">
+      </div>
+
+      <hr class="divider">
+
+      <div class="checkbox-grid">
+        <label class="check-row"><input type="checkbox" id="opt-uppercase" checked><span>Uppercase (A–Z)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-lowercase" checked><span>Lowercase (a–z)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-digits" checked><span>Digits (0–9)</span></label>
+        <label class="check-row"><input type="checkbox" id="opt-symbols" checked><span>Symbols (!@#…)</span></label>
+      </div>
+
+      <label class="check-row check-row-wide">
+        <input type="checkbox" id="opt-ambiguous">
+        <span>Exclude look-alikes (0 O o 1 l I | ` ' ")</span>
+      </label>
+    </section>
+
+    <section id="pin-controls" class="card controls-card" aria-label="PIN options" hidden>
+      <div class="pin-row">
+        <span class="field-label">PIN digits</span>
+        <div class="pin-options" role="radiogroup" aria-label="PIN length">
+          <button type="button" class="pin-choice" data-pin-length="4" aria-checked="false" role="radio">4 digits</button>
+          <button type="button" class="pin-choice" data-pin-length="6" aria-checked="true" role="radio">6 digits</button>
+          <button type="button" class="pin-choice" data-pin-length="8" aria-checked="false" role="radio">8 digits</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="advanced-card" class="card drawer-card" aria-label="Advanced policy">
+      <button
+        type="button"
+        id="drawer-toggle"
+        class="drawer-trigger"
+        aria-expanded="false"
+        aria-controls="drawer-panel"
+      >
+        <span class="drawer-title-group">
+          <span id="drawer-sign" class="drawer-sign" aria-hidden="true">+</span>
+          <span class="section-label">ADVANCED POLICY</span>
+        </span>
+        <span id="drawer-summary" class="drawer-summary"></span>
+      </button>
+
+      <div id="drawer-panel" class="drawer-panel">
+        <div class="drawer-inner">
+          <hr class="divider">
+
+          <div id="password-policy-fields">
+            <label for="opt-custom-symbols" class="field-label block-label">Custom symbols</label>
+            <div class="inline-field">
+              <input
+                type="text"
+                id="opt-custom-symbols"
+                class="text-input mono-input"
+                spellcheck="false"
+                autocomplete="off"
+              >
+              <button type="button" id="reset-symbols-btn" class="btn btn-ghost btn-sm">Reset</button>
+            </div>
+
+            <div class="checkbox-grid policy-grid">
+              <label class="check-row"><input type="checkbox" id="opt-require-each" checked><span>Require each set</span></label>
+              <label class="check-row"><input type="checkbox" id="opt-allow-repeats" checked><span>Allow repeats</span></label>
+            </div>
+          </div>
+
+          <div class="quantity-row">
+            <label for="opt-quantity" class="field-label">Quantity (1–20)</label>
+            <div class="stepper">
+              <button type="button" id="qty-dec" class="btn btn-ghost btn-step" aria-label="Decrease quantity">&minus;</button>
+              <input type="number" id="opt-quantity" class="num-input" min="1" max="20" value="1" inputmode="numeric">
+              <button type="button" id="qty-inc" class="btn btn-ghost btn-step" aria-label="Increase quantity">+</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span id="status-line" class="status-line" aria-live="polite">Settings stored locally · Passwords never saved</span>
+      <span class="shortcut-hint">Enter Regen · Alt+T Theme · Alt+H Reveal</span>
+    </footer>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
