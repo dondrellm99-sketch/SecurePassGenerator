@@ -197,6 +197,66 @@ class GenerationTests(unittest.TestCase):
             self.assertEqual(len(batch), quantity)
             self.assertTrue(all(len(pw) == 16 for pw in batch))
 
+    def test_require_each_false_allows_omitting_sets(self):
+        options = Options(length=4, require_each=False)
+        omitted_some_class = False
+        for _ in range(300):
+            pw = generator.generate_password(options)
+            has_all = (
+                bool(set(pw) & set(string.ascii_uppercase))
+                and bool(set(pw) & set(string.ascii_lowercase))
+                and bool(set(pw) & set(string.digits))
+                and bool(set(pw) & set(string.punctuation))
+            )
+            if not has_all:
+                omitted_some_class = True
+                break
+        self.assertTrue(omitted_some_class)
+
+    def test_single_custom_symbol_with_require_each_and_no_repeats(self):
+        options = Options(
+            length=12,
+            custom_symbols="@",
+            require_each=True,
+            allow_repeats=False,
+        )
+        for _ in range(200):
+            pw = generator.generate_password(options)
+            self.assertEqual(len(pw), 12)
+            self.assertEqual(len(set(pw)), 12)
+            self.assertEqual(pw.count("@"), 1)
+            self.assertTrue(set(pw) & set(string.ascii_uppercase))
+            self.assertTrue(set(pw) & set(string.ascii_lowercase))
+            self.assertTrue(set(pw) & set(string.digits))
+
+    def test_empty_custom_symbols_allowed_when_symbols_disabled(self):
+        options = Options(length=16, symbols=False, custom_symbols="")
+        self.assertIsNone(generator.find_problem(options))
+        pw = generator.generate_password(options)
+        self.assertEqual(len(pw), 16)
+        self.assertFalse(set(pw) & set(string.punctuation))
+
+    def test_batch_enforces_advanced_policies_per_password(self):
+        options = Options(
+            length=8,
+            uppercase=False,
+            lowercase=False,
+            digits=True,
+            symbols=True,
+            custom_symbols="!?",
+            exclude_ambiguous=True,
+            require_each=True,
+            allow_repeats=False,
+        )
+        batch = generator.generate_passwords(options, 10)
+        self.assertEqual(len(batch), 10)
+        for pw in batch:
+            self.assertEqual(len(pw), 8)
+            self.assertEqual(len(set(pw)), 8)
+            self.assertFalse(set(pw) & AMBIGUOUS)
+            self.assertTrue(set(pw) & set("23456789"))
+            self.assertTrue(set(pw) & set("!?"))
+
 
 class ImpossibleSettingsTests(unittest.TestCase):
     def assert_impossible(self, options: Options, message: str):
@@ -239,6 +299,30 @@ class ImpossibleSettingsTests(unittest.TestCase):
         self.assert_impossible(
             Options(length=85, exclude_ambiguous=True, allow_repeats=False),
             "more than the 84 different",
+        )
+        self.assert_impossible(
+            Options(
+                length=9,
+                uppercase=False,
+                lowercase=False,
+                digits=True,
+                symbols=False,
+                exclude_ambiguous=True,
+                allow_repeats=False,
+            ),
+            "more than the 8 different",
+        )
+        self.assert_impossible(
+            Options(
+                length=4,
+                uppercase=False,
+                lowercase=False,
+                digits=False,
+                symbols=True,
+                custom_symbols="!@#",
+                allow_repeats=False,
+            ),
+            "more than the 3 different",
         )
 
     def test_length_out_of_range(self):
@@ -428,6 +512,34 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(saved_json["length"], generator.MAX_LENGTH)
         self.assertEqual(saved_json["theme"], "swiss")
         self.assertIs(saved_json["reduced_motion"], True)
+
+    def test_advanced_policy_settings_round_trip(self):
+        values = dict(settings.DEFAULTS)
+        values.update(
+            {
+                "custom_symbols": "@#$%",
+                "require_each": False,
+                "allow_repeats": False,
+                "exclude_ambiguous": True,
+                "quantity": 7,
+                "clear_seconds": 45,
+                "theme": "swiss",
+                "reduced_motion": True,
+            }
+        )
+        settings.save_settings(values, self.file)
+        loaded = settings.load_settings(self.file)
+        for key in (
+            "custom_symbols",
+            "require_each",
+            "allow_repeats",
+            "exclude_ambiguous",
+            "quantity",
+            "clear_seconds",
+            "theme",
+            "reduced_motion",
+        ):
+            self.assertEqual(loaded[key], values[key], key)
 
     def test_settings_path_cross_platform(self):
         with mock.patch.object(sys, "platform", "win32"):

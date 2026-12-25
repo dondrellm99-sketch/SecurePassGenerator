@@ -9,9 +9,9 @@ access, and no password persistence.
 - `generator.py` — Pure functions with no GUI or disk imports. Builds character
   pools, sanitizes custom symbols, generates passwords via `secrets` (CSPRNG),
   and estimates entropy.
-- `app.py` — Redesigned Tkinter GUI calling `generator.py`, featuring dual
-  toggleable themes, beveled Canvas framing, keyboard shortcuts, and
-  cancellable micro-interactions.
+- `app.py` — Quiet, flat Tkinter GUI calling `generator.py`, featuring dual
+  toggleable themes, hairline 1px grids, live policy validation/regeneration,
+  keyboard shortcuts, and restrained `reduced_motion`-aware transitions.
 - `settings.py` — Loads and saves user preferences only (never passwords) as
   JSON in the platform config directory, applying Postel's law to clamp or
   default partial, corrupt, or out-of-range values safely.
@@ -50,20 +50,18 @@ On Windows, use `py app.py`.
 Preferences are persisted in `settings.json` as `"theme": "obsidian" | "swiss"`
 and `"reduced_motion": true | false`.
 
-- **Dark Obsidian (Cyber Telemetry):** deep slate/obsidian surfaces
-  (`#090C10`, `#11161E`), hairline beveled borders, cyan accent (`#22D3EE`),
-  emerald/amber/rose entropy cues, and monospace-first hierarchy.
-- **Crisp Swiss Editorial (Light):** off-white canvas (`#F7F7F5`), crisp white
-  cards (`#FFFFFF`), strict architectural grid alignment, Swiss red accent
-  (`#E11D2A`), and high-contrast grotesque + tabular monospace typography.
-- **Motion & reduced motion:** Tkinter-native eased `after()` animations
-  (skeleton reveal, character lock-in, shimmer sweep, number pop-in, text state
-  swaps, gooey `+` drawer reveal, animated success checkmark, damped horizontal
-  error shake, stipple dissolve clear, floating toasts, and delayed "Learn
-  more" hover callouts) cancel in-flight frames cleanly on rapid clicks. Toggle
-  **Motion / Static** in the top bar (or press `Ctrl+Shift+M` / `⌘⇧M`) to
-  enable `reduced_motion`, switching every transition to immediate static
-  updates.
+- **Dark Obsidian (`obsidian`):** flat dark canvas (`#0B0D10`), elevated card
+  surface (`#12151B`), `1px` hairline borders (`#232A34`), primary ink
+  (`#E6EDF3`), and cyan (`#22D3EE`) used sparingly for active focus, selection,
+  and the primary Copy CTA.
+- **Crisp Swiss (`swiss`):** off-white canvas (`#F6F6F4`), crisp white cards
+  (`#FFFFFF`), `1px` hairline rules (`#141414`), primary ink (`#141414`), and
+  Swiss red (`#D61F26`) used sparingly for active focus and the primary Copy CTA.
+- **Motion & reduced motion:** restrained, purposeful transitions only — a
+  short `Copy` / `Copied` state swap, a subtle horizontal error shake on
+  invalid policy constraints, and smooth expand/collapse on the Advanced Policy
+  drawer. Toggle **Motion / Static** in the header (or press `Ctrl+Shift+M` /
+  `⌘⇧M`) to enable `reduced_motion`, switching transitions to instant updates.
 
 ## Keyboard shortcuts
 
@@ -74,7 +72,6 @@ and `"reduced_motion": true | false`.
 | Show / hide password | `Ctrl+H` or `Ctrl+E` | `⌘E` or `⌘⇧H` |
 | Switch Obsidian / Swiss theme | `Ctrl+T` | `⌘T` |
 | Toggle reduced motion | `Ctrl+Shift+M` | `⌘⇧M` |
-| Dismiss tooltip / toast | `Esc` | `Esc` |
 
 ## Configuration & security invariants
 
