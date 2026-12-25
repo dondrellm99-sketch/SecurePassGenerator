@@ -1,18 +1,32 @@
-"""Unit tests for generator.py. Run: python -m unittest discover -s tests -v"""
+"""Unit tests for generator.py and settings.py.
 
+Run: python -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import ast
+import json
 import math
+import os
+import pathlib
 import secrets
 import string
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import generator
+import settings
 from generator import GeneratorError, Options
 
 # Written out here, not taken from generator.py, so the tests check the spec.
 AMBIGUOUS = set("0Oo1lI|`'\"")
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
-def random_options():
+def random_options() -> Options:
     """Return a random set of options that is always possible to satisfy."""
     flags = {
         name: secrets.choice([True, False])
@@ -34,9 +48,9 @@ def random_options():
     return Options(length=4 + secrets.randbelow(longest - 3), **flags)
 
 
-def allowed_characters(options):
+def allowed_characters(options: Options) -> set[str]:
     """Work out, independently of generator.py, what a password may contain."""
-    allowed = set()
+    allowed: set[str] = set()
     if options.uppercase:
         allowed |= set(string.ascii_uppercase)
     if options.lowercase:
@@ -48,6 +62,52 @@ def allowed_characters(options):
     if options.exclude_ambiguous:
         allowed -= AMBIGUOUS
     return allowed
+
+
+class PoolConstructionTests(unittest.TestCase):
+    def test_build_pool_has_no_duplicates_and_respects_disjoint_sets(self):
+        options = Options(custom_symbols="!@#aA0!! ")
+        sets = generator.build_sets(options)
+        pool = generator.build_pool(options)
+        self.assertEqual(len(sets), 4)
+        self.assertEqual(sets[-1], "!@#")
+        self.assertEqual(len(pool), len(set(pool)))
+        self.assertEqual(pool, "".join(sets))
+
+    def test_sanitize_custom_symbols_filters_control_whitespace_dupes_and_taken(self):
+        cleaned = generator.sanitize_custom_symbols(
+            "## \t\r\n\x00\x1f!a0|%!",
+            taken=set("a0"),
+            exclude_ambiguous=True,
+        )
+        self.assertEqual(cleaned, "#!%")
+
+    def test_sanitize_custom_symbols_handles_non_string(self):
+        self.assertEqual(generator.sanitize_custom_symbols(None), "")  # type: ignore[arg-type]
+
+    def test_pool_stats_reports_available_and_active_counts(self):
+        all_on = generator.pool_stats(Options())
+        self.assertEqual(all_on.uppercase, 26)
+        self.assertEqual(all_on.lowercase, 26)
+        self.assertEqual(all_on.digits, 10)
+        self.assertEqual(all_on.symbols, 32)
+        self.assertEqual(all_on.total, 94)
+        self.assertEqual(all_on.enabled_sets, 4)
+
+        no_amb = generator.pool_stats(Options(exclude_ambiguous=True, symbols=False))
+        self.assertEqual(no_amb.uppercase, 24)
+        self.assertEqual(no_amb.lowercase, 24)
+        self.assertEqual(no_amb.digits, 8)
+        self.assertEqual(no_amb.symbols, 28)
+        self.assertEqual(no_amb.total, 24 + 24 + 8)
+        self.assertEqual(no_amb.enabled_sets, 3)
+
+    def test_classify_character(self):
+        self.assertEqual(generator.classify_character("A"), "upper")
+        self.assertEqual(generator.classify_character("z"), "lower")
+        self.assertEqual(generator.classify_character("7"), "digit")
+        self.assertEqual(generator.classify_character("!"), "symbol")
+        self.assertEqual(generator.classify_character(""), "symbol")
 
 
 class GenerationTests(unittest.TestCase):
@@ -124,15 +184,22 @@ class GenerationTests(unittest.TestCase):
         password = generator.generate_password(options)
         self.assertEqual(sorted(password), sorted(generator.build_pool(options)))
 
+    def test_no_repeats_with_ambiguous_excluded_full_pool(self):
+        options = Options(length=84, exclude_ambiguous=True, allow_repeats=False)
+        password = generator.generate_password(options)
+        self.assertEqual(len(password), 84)
+        self.assertEqual(len(set(password)), 84)
+        self.assertFalse(set(password) & AMBIGUOUS)
+
     def test_quantity(self):
         for quantity in (1, 20):
-            self.assertEqual(
-                len(generator.generate_passwords(Options(), quantity)), quantity
-            )
+            batch = generator.generate_passwords(Options(), quantity)
+            self.assertEqual(len(batch), quantity)
+            self.assertTrue(all(len(pw) == 16 for pw in batch))
 
 
 class ImpossibleSettingsTests(unittest.TestCase):
-    def assert_impossible(self, options, message):
+    def assert_impossible(self, options: Options, message: str):
         with self.assertRaisesRegex(GeneratorError, message):
             generator.generate_password(options)
         with self.assertRaisesRegex(GeneratorError, message):
@@ -152,25 +219,46 @@ class ImpossibleSettingsTests(unittest.TestCase):
             Options(custom_symbols="| '", exclude_ambiguous=True),
             "no usable characters",
         )
+        self.assert_impossible(
+            Options(custom_symbols=" \t\n\x00"),
+            "no usable characters",
+        )
+        self.assert_impossible(
+            Options(custom_symbols="AbC123"),
+            "no usable characters",
+        )
 
     def test_length_shorter_than_number_of_sets(self):
         self.assert_impossible(Options(length=3), "one character from each")
+        self.assert_impossible(Options(length=0), "one character from each")
 
     def test_length_longer_than_pool_without_repeats(self):
         self.assert_impossible(
             Options(length=95, allow_repeats=False), "more than the 94 different"
         )
+        self.assert_impossible(
+            Options(length=85, exclude_ambiguous=True, allow_repeats=False),
+            "more than the 84 different",
+        )
 
     def test_length_out_of_range(self):
-        for length in (3, 129):
+        for length in (-5, 3, 129):
             self.assert_impossible(
                 Options(length=length, require_each=False), "from 4 to 128"
             )
+        self.assert_impossible(Options(length=-1, require_each=True), "from 4 to 128")
 
-    def test_quantity_out_of_range(self):
-        for quantity in (0, 21):
+    def test_non_integer_length_rejected(self):
+        for bad_length in (16.5, True, False, "16", None):
+            self.assert_impossible(
+                Options(length=bad_length),  # type: ignore[arg-type]
+                "whole number from 4 to 128",
+            )
+
+    def test_quantity_out_of_range_and_non_integer(self):
+        for bad_quantity in (-1, 0, 21, 2.5, True, False, "3", None):
             with self.assertRaisesRegex(GeneratorError, "from 1 to 20"):
-                generator.generate_passwords(Options(), quantity)
+                generator.generate_passwords(Options(), bad_quantity)  # type: ignore[arg-type]
 
 
 class EntropyTests(unittest.TestCase):
@@ -219,6 +307,11 @@ class EntropyTests(unittest.TestCase):
             generator.estimate_entropy(everything), math.log2(40320)
         )
 
+    def test_no_repeats_is_strictly_lower_than_with_repeats(self):
+        with_rep = generator.estimate_entropy(Options(length=16, allow_repeats=True))
+        no_rep = generator.estimate_entropy(Options(length=16, allow_repeats=False))
+        self.assertLess(no_rep, with_rep)
+
     def test_labels(self):
         cases = {
             0: "weak",
@@ -230,6 +323,124 @@ class EntropyTests(unittest.TestCase):
         }
         for bits, label in cases.items():
             self.assertEqual(generator.strength_label(bits), label, bits)
+
+    def test_strength_ratio_clamping_and_edge_values(self):
+        self.assertEqual(generator.strength_ratio(-5), 0.0)
+        self.assertEqual(generator.strength_ratio(0), 0.0)
+        self.assertAlmostEqual(generator.strength_ratio(64.0), 0.5)
+        self.assertEqual(generator.strength_ratio(128.0), 1.0)
+        self.assertEqual(generator.strength_ratio(500.0), 1.0)
+        self.assertEqual(generator.strength_ratio(float("nan")), 0.0)
+        self.assertEqual(generator.strength_ratio(float("inf")), 0.0)
+        self.assertEqual(generator.strength_ratio(True), 0.0)  # type: ignore[arg-type]
+
+
+class ArchitectureInvariantTests(unittest.TestCase):
+    def test_generator_has_no_gui_or_disk_imports(self):
+        source = (PROJECT_ROOT / "generator.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        imported: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        forbidden = {"tkinter", "_tkinter", "ttk", "pathlib", "os", "json", "ctypes"}
+        self.assertFalse(imported & forbidden, f"Forbidden imports in generator.py: {imported & forbidden}")
+
+
+class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.file = pathlib.Path(self._dir.name) / "settings.json"
+
+    def test_missing_or_corrupt_files_fall_back_to_defaults(self):
+        self.assertEqual(settings.load_settings(self.file), settings.DEFAULTS)
+        for bad_content in ("", "{not json", "[]", "null", "42", '"just a string"'):
+            self.file.write_text(bad_content, encoding="utf-8")
+            self.assertEqual(settings.load_settings(self.file), settings.DEFAULTS, bad_content)
+
+    def test_postels_law_clamps_out_of_range_and_coerces_partial_json(self):
+        payload = {
+            "length": 999,
+            "quantity": -4,
+            "clear_seconds": "450",
+            "theme": "  SWISS ",
+            "reduced_motion": "true",
+            "digits": False,
+        }
+        self.file.write_text(json.dumps(payload), encoding="utf-8")
+        loaded = settings.load_settings(self.file)
+        self.assertEqual(loaded["length"], generator.MAX_LENGTH)
+        self.assertEqual(loaded["quantity"], generator.MIN_QUANTITY)
+        self.assertEqual(loaded["clear_seconds"], 300)
+        self.assertEqual(loaded["theme"], "swiss")
+        self.assertIs(loaded["reduced_motion"], True)
+        self.assertIs(loaded["digits"], False)
+        # Missing keys keep defaults
+        self.assertIs(loaded["uppercase"], True)
+        self.assertIs(loaded["require_each"], True)
+
+    def test_postels_law_handles_wrong_types_and_theme_aliases(self):
+        payload = {
+            "length": True,
+            "quantity": "not-a-number",
+            "clear_seconds": float("nan"),
+            "uppercase": 123,
+            "custom_symbols": ["!"],
+            "theme": "light",
+            "reduced_motion": "invalid",
+        }
+        loaded = settings.sanitize_settings(payload)
+        self.assertEqual(loaded["length"], settings.DEFAULTS["length"])
+        self.assertEqual(loaded["quantity"], settings.DEFAULTS["quantity"])
+        self.assertEqual(loaded["clear_seconds"], settings.DEFAULTS["clear_seconds"])
+        self.assertIs(loaded["uppercase"], settings.DEFAULTS["uppercase"])
+        self.assertEqual(loaded["custom_symbols"], settings.DEFAULTS["custom_symbols"])
+        self.assertEqual(loaded["theme"], "swiss")
+        self.assertIs(loaded["reduced_motion"], False)
+
+        self.assertEqual(settings.sanitize_settings({"theme": "dark"})["theme"], "obsidian")
+        self.assertEqual(settings.sanitize_settings({"theme": "neon"})["theme"], "obsidian")
+        self.assertEqual(settings.sanitize_settings({"length": 1})["length"], generator.MIN_LENGTH)
+        self.assertEqual(settings.sanitize_settings({"length": 24.6})["length"], 25)
+
+    def test_save_settings_never_persists_passwords_or_unknown_keys(self):
+        dirty = dict(settings.DEFAULTS)
+        dirty.update(
+            {
+                "theme": "swiss",
+                "reduced_motion": True,
+                "length": 500,  # should be clamped on save too
+                "password": "SuperSecretPassword123!",
+                "passwords": ["a", "b"],
+                "clipboard": "SuperSecretPassword123!",
+                "history": ["old1", "old2"],
+            }
+        )
+        settings.save_settings(dirty, self.file)
+        saved_text = self.file.read_text(encoding="utf-8")
+        self.assertNotIn("SuperSecretPassword123!", saved_text)
+        saved_json = json.loads(saved_text)
+        self.assertEqual(set(saved_json.keys()), set(settings.DEFAULTS.keys()))
+        self.assertEqual(saved_json["length"], generator.MAX_LENGTH)
+        self.assertEqual(saved_json["theme"], "swiss")
+        self.assertIs(saved_json["reduced_motion"], True)
+
+    def test_settings_path_cross_platform(self):
+        with mock.patch.object(sys, "platform", "win32"):
+            with mock.patch.dict(os.environ, {"APPDATA": "/fake/appdata"}, clear=False):
+                self.assertEqual(
+                    settings.settings_path(),
+                    pathlib.Path("/fake/appdata") / "pwgen" / "settings.json",
+                )
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertEqual(
+                settings.settings_path(),
+                pathlib.Path.home() / ".config" / "pwgen" / "settings.json",
+            )
 
 
 if __name__ == "__main__":

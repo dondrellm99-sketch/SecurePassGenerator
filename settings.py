@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import generator
 
-DEFAULTS = {
+THEMES = ("obsidian", "swiss")
+_THEME_ALIASES = {
+    "obsidian": "obsidian",
+    "dark": "obsidian",
+    "swiss": "swiss",
+    "light": "swiss",
+}
+
+DEFAULTS: dict[str, Any] = {
     "length": 16,
     "uppercase": True,
     "lowercase": True,
@@ -22,10 +32,12 @@ DEFAULTS = {
     "quantity": 1,
     "clear_seconds": 30,
     "show_passwords": True,
+    "theme": "obsidian",
+    "reduced_motion": False,
 }
 
-# Allowed range for each numeric setting.
-LIMITS = {
+# Allowed inclusive range for each numeric setting.
+LIMITS: dict[str, tuple[int, int]] = {
     "length": (generator.MIN_LENGTH, generator.MAX_LENGTH),
     "quantity": (generator.MIN_QUANTITY, generator.MAX_QUANTITY),
     "clear_seconds": (0, 300),
@@ -41,38 +53,118 @@ def settings_path() -> Path:
     return base / "pwgen" / "settings.json"
 
 
-def load_settings(path: Path | None = None) -> dict:
-    """Return the saved settings, with defaults for anything missing or invalid.
+def _clamp_int(value: object, low: int, high: int, default: int) -> int:
+    """Coerce a numeric value to an integer clamped within [low, high]."""
+    if isinstance(value, bool):
+        return default
+    parsed: int | None = None
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, float):
+        if math.isfinite(value):
+            parsed = round(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if text:
+            try:
+                parsed = int(text)
+            except ValueError:
+                try:
+                    as_float = float(text)
+                except ValueError:
+                    parsed = None
+                else:
+                    if math.isfinite(as_float):
+                        parsed = round(as_float)
+    if parsed is None:
+        return default
+    return max(low, min(high, parsed))
 
-    A missing or damaged file is not an error: the app just starts with defaults.
+
+def _coerce_bool(value: object, default: bool) -> bool:
+    """Coerce a boolean (or canonical 'true'/'false' string) safely."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized == "true":
+            return True
+        if normalized == "false":
+            return False
+    return default
+
+
+def _coerce_theme(value: object, default: str) -> str:
+    """Normalize a saved theme identifier to 'obsidian' or 'swiss'."""
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in _THEME_ALIASES:
+            return _THEME_ALIASES[normalized]
+    return default
+
+
+def sanitize_settings(raw: object) -> dict[str, Any]:
+    """Apply Postel's law: tolerate partial, wrong-type, or out-of-range inputs.
+
+    Unknown keys (such as accidental password or clipboard fields) are always
+    dropped so only known preference keys can enter or leave settings.json.
     """
-    result = dict(DEFAULTS)
-    try:
-        saved = json.loads(Path(path or settings_path()).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    result: dict[str, Any] = dict(DEFAULTS)
+    if not isinstance(raw, dict):
         return result
-    if not isinstance(saved, dict):
-        return result
+
     for key, default in DEFAULTS.items():
-        value = saved.get(key)
-        # type() rather than isinstance(), because True also counts as an int.
-        if type(value) is not type(default):
+        if key not in raw:
             continue
-        if key in LIMITS and not LIMITS[key][0] <= value <= LIMITS[key][1]:
-            continue
-        result[key] = value
+        value = raw[key]
+        if key in LIMITS:
+            low, high = LIMITS[key]
+            result[key] = _clamp_int(value, low, high, default)
+        elif key == "theme":
+            result[key] = _coerce_theme(value, default)
+        elif isinstance(default, bool):
+            result[key] = _coerce_bool(value, default)
+        elif isinstance(default, str):
+            if isinstance(value, str):
+                result[key] = value
     return result
 
 
-def save_settings(values: dict, path: Path | None = None) -> None:
-    """Write the known settings to disk. Any other key in `values` is dropped.
+def load_settings(path: Path | str | None = None) -> dict[str, Any]:
+    """Return the saved settings, clamping/defaulting anything missing or invalid.
 
-    Raise OSError if the file cannot be written.
+    A missing, unreadable, or damaged file is never an error: defaults apply.
     """
-    target = Path(path or settings_path())
+    try:
+        target = Path(path) if path is not None else settings_path()
+        saved = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return dict(DEFAULTS)
+    return sanitize_settings(saved)
+
+
+def save_settings(values: dict[str, Any], path: Path | str | None = None) -> None:
+    """Write sanitized known settings to disk. Unknown keys are always dropped.
+
+    Never stores passwords, clipboard contents, or generation history.
+    Raises OSError if the file cannot be written.
+    """
+    target = Path(path) if path is not None else settings_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    data = {key: values[key] for key in DEFAULTS if key in values}
-    # Write a temporary file first so a crash cannot leave half a settings file.
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(temporary, target)
+    data = sanitize_settings(values)
+    # Write to a temporary file in the same directory so replacement is atomic.
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        if os.name == "posix":
+            try:
+                os.chmod(temporary, 0o600)
+            except OSError:
+                pass
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise

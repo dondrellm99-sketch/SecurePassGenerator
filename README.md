@@ -1,114 +1,138 @@
-# Password generator
+# SecurePassGenerator
 
-A small desktop app that makes random passwords. Python and tkinter only, no
-third-party packages, no network access.
+A cross-platform desktop password generator built strictly with the Python
+standard library and Tkinter — no third-party runtime dependencies, no network
+access, and no password persistence.
+
+## Project structure
+
+- `generator.py` — Pure functions with no GUI or disk imports. Builds character
+  pools, sanitizes custom symbols, generates passwords via `secrets` (CSPRNG),
+  and estimates entropy.
+- `app.py` — Redesigned Tkinter GUI calling `generator.py`, featuring dual
+  toggleable themes, beveled Canvas framing, keyboard shortcuts, and
+  cancellable micro-interactions.
+- `settings.py` — Loads and saves user preferences only (never passwords) as
+  JSON in the platform config directory, applying Postel's law to clamp or
+  default partial, corrupt, or out-of-range values safely.
+- `tests/test_generator.py` — `unittest` suite covering pool construction,
+  constraints, impossible settings, entropy estimation, architectural
+  invariants, and `settings.py` clamping/security behavior.
+- `tests/smoke_gui.py` — Optional real-window GUI and clipboard smoke tests.
 
 ## Requirements
 
-Python 3.11 or newer with tkinter.
+Python 3.11 or newer with Tkinter (also tested on Python 3.9+ for pure unit
+tests).
 
-- **Windows:** the python.org installer includes tkinter (keep "tcl/tk" ticked).
-- **macOS:** the python.org installer includes tkinter. With Homebrew, install
-  the matching add-on, for example `brew install python-tk@3.15`. Do not use
-  Apple's `/usr/bin/python3`: it is too old, and its Tk 8.5 can freeze when the
-  window is first drawn.
-- **Linux:** `sudo apt install python3-tk` (Debian, Ubuntu) or
+- **Windows:** the python.org installer includes Tkinter (keep "tcl/tk" ticked).
+- **macOS:** the python.org installer includes Tkinter. With Homebrew, install
+  the matching Tk package, for example `brew install python-tk@3.15`. Avoid
+  Apple's `/usr/bin/python3` for the GUI because its legacy Tk 8.5 can freeze
+  when first drawn.
+- **Linux:** `sudo apt install python3-tk` (Debian/Ubuntu) or
   `sudo dnf install python3-tkinter` (Fedora).
 
-To check that tkinter is there, run `python3 -m tkinter`. A small test window
-should open.
+To verify Tkinter is available, run `python3 -m tkinter`.
 
 ## Run
 
-From this folder:
+From the repository root:
 
-    python3 app.py
+```bash
+python3 app.py
+```
 
-On Windows use `py app.py`.
+On Windows, use `py app.py`.
+
+## Themes & motion
+
+Preferences are persisted in `settings.json` as `"theme": "obsidian" | "swiss"`
+and `"reduced_motion": true | false`.
+
+- **Dark Obsidian (Cyber Telemetry):** deep slate/obsidian surfaces
+  (`#090C10`, `#11161E`), hairline beveled borders, cyan accent (`#22D3EE`),
+  emerald/amber/rose entropy cues, and monospace-first hierarchy.
+- **Crisp Swiss Editorial (Light):** off-white canvas (`#F7F7F5`), crisp white
+  cards (`#FFFFFF`), strict architectural grid alignment, Swiss red accent
+  (`#E11D2A`), and high-contrast grotesque + tabular monospace typography.
+- **Motion & reduced motion:** Tkinter-native eased `after()` animations
+  (skeleton reveal, character lock-in, shimmer sweep, number pop-in, text state
+  swaps, gooey `+` drawer reveal, animated success checkmark, damped horizontal
+  error shake, stipple dissolve clear, floating toasts, and delayed "Learn
+  more" hover callouts) cancel in-flight frames cleanly on rapid clicks. Toggle
+  **Motion / Static** in the top bar (or press `Ctrl+Shift+M` / `⌘⇧M`) to
+  enable `reduced_motion`, switching every transition to immediate static
+  updates.
+
+## Keyboard shortcuts
+
+| Action | Windows / Linux | macOS |
+| --- | --- | --- |
+| Regenerate password | `Enter` or `Ctrl+R` | `Enter` or `⌘R` |
+| Copy primary password | `Ctrl+Shift+C` (or `Ctrl+C` without selection) | `⌘⇧C` (or `⌘C` without selection) |
+| Show / hide password | `Ctrl+H` or `Ctrl+E` | `⌘E` or `⌘⇧H` |
+| Switch Obsidian / Swiss theme | `Ctrl+T` | `⌘T` |
+| Toggle reduced motion | `Ctrl+Shift+M` | `⌘⇧M` |
+| Dismiss tooltip / toast | `Esc` | `Esc` |
+
+## Configuration & security invariants
+
+- **Config path:** settings are saved atomically when closing the app to:
+  - Windows: `%APPDATA%\pwgen\settings.json`
+  - macOS / Linux: `~/.config/pwgen/settings.json`
+- **Settings only, never passwords:** `settings.py` strictly whitelists known
+  preference keys and never writes generated passwords, clipboard snapshots, or
+  history to disk.
+- **Postel's law:** missing, partial, wrong-type, or out-of-range values in
+  `settings.json` are safely clamped or defaulted without crashing.
+- **Clipboard hygiene:** copied passwords are automatically cleared after the
+  configured delay (or immediately on app close), and only if the clipboard
+  still matches the copied password. External clipboard managers (such as
+  Windows Clipboard History, `Win+V`) may keep their own history.
+- **Custom symbols & look-alikes:** custom symbols ignore spaces, control
+  characters, duplicates, and glyphs already provided by other enabled classes.
+  Enabling ambiguous exclusion removes ``0 O o 1 l I | ` ' "``.
+- **Strength estimate:** computed as `length * log2(pool_size)` with repeats,
+  or `log2(P(pool_size, length))` without repeats (`< 60` bits weak, `60–89.9`
+  fair, `>= 90` strong).
 
 ## Test
 
-From this folder:
+Run the unit test suite (requires no display):
 
-    python3 -m unittest discover -s tests -v
+```bash
+python -m unittest discover -s tests
+```
 
-The tests cover `generator.py` and need no display. On Windows use `py` in place
-of `python3`.
+For verbose output (use `python3` on macOS/Linux or `py` on Windows):
 
-A second set opens the real window. It **overwrites your clipboard**, so it only
-runs when asked for (Linux also needs `xclip`):
+```bash
+python3 -m unittest discover -s tests -v
+```
 
-    python3 -m unittest discover -s tests -p "smoke_*.py" -v
+Run the optional live-window GUI & clipboard smoke tests (**warning:** these
+open real windows and overwrite your system clipboard; Linux requires `xclip`):
 
-GitHub runs both sets on Windows, macOS and Linux for every push to `main` and
-every pull request, and tries the Windows build. See
-`.github/workflows/check.yml`.
-
-## Good to know
-
-- **Clipboard.** A copied password is removed after the chosen delay, or when
-  you close the app, but only if the clipboard still holds it. Clipboard history
-  tools (including Windows Clipboard History, Win+V) may keep their own copy.
-  Text you select and copy by hand is not cleared.
-- **Custom symbols.** Spaces, repeated characters and characters already in
-  another enabled set are ignored.
-- **Look-alikes.** The exclude option removes `` 0 O o 1 l I | ` ' " ``.
-- **Strength.** An estimate from the length and the number of possible
-  characters. It ignores "require at least one from each set", so it reads a
-  little high for very short passwords: at length 4 with all sets it shows 26.2
-  bits, while the true figure is 22.3.
-- **Settings** are saved when you close the app, in
-  `%APPDATA%\pwgen\settings.json` on Windows and `~/.config/pwgen/settings.json`
-  elsewhere. Passwords are never saved.
+```bash
+python3 -m unittest discover -s tests -p "smoke_*.py" -v
+```
 
 ## Build a standalone executable (optional)
 
-[PyInstaller](https://pyinstaller.org) is needed only for building, not for
-running the app. It cannot cross-compile, so build on each system you want to
-support:
+[PyInstaller](https://pyinstaller.org) is only needed for packaging, not for
+running the app:
 
-    python3 -m pip install pyinstaller
+```bash
+python3 -m pip install pyinstaller
+```
 
-On Windows use `py -m pip install pyinstaller`.
+- **Windows** (`dist\pwgen.exe`):
+  `py -m PyInstaller --onefile --windowed --name pwgen app.py`
+- **macOS** (`dist/PasswordGenerator.app`):
+  `python3 -m PyInstaller --windowed --name PasswordGenerator app.py`
+- **macOS single binary** (`dist/pwgen`):
+  `python3 -m PyInstaller --onefile --name pwgen app.py`
 
-If pip reports an "externally managed environment" (Homebrew and many Linux
-systems), create a virtual environment first:
-
-    python3 -m venv .venv
-    source .venv/bin/activate
-    python -m pip install pyinstaller
-
-**Windows** (result: `dist\pwgen.exe`):
-
-    py -m PyInstaller --onefile --windowed --name pwgen app.py
-
-**macOS** (result: the single file `dist/pwgen`):
-
-    python3 -m PyInstaller --onefile --name pwgen app.py
-
-Opening `dist/pwgen` from Finder also opens a Terminal window. For a normal
-double-clickable app, build a bundle instead (result:
-`dist/PasswordGenerator.app`, which is a folder, not a single file):
-
-    python3 -m PyInstaller --windowed --name PasswordGenerator app.py
-
-Keep the two names different. With the same name, the second build silently
-replaces the single file from the first.
-
-Do not combine `--onefile` and `--windowed` on macOS. PyInstaller has announced
-that version 7 will block it.
-
-Tested with PyInstaller 6.22.3: on macOS with Homebrew Python 3.15, and on
-Windows by the GitHub check, which opens the built `pwgen.exe` and closes it.
-
-When building on macOS:
-
-- A warning about ignoring `/usr/lib/libobjc.A.dylib` is expected. That library
-  is part of macOS.
-- The result only runs on the same kind of processor (Apple silicon or Intel).
-- With Homebrew's Python it also needs your macOS version or newer: a build made
-  on macOS 27 will not run on macOS 26. To support older Macs, try building with
-  the python.org installer's Python (not tested).
-- The result is not signed with an Apple developer certificate. On another Mac,
-  a downloaded copy is blocked until it is allowed under System Settings,
-  Privacy & Security.
+Tested with PyInstaller 6.22.3 on macOS (Homebrew Python 3.15) and on Windows
+by the GitHub Actions check.
