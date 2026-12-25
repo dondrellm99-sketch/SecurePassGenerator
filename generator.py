@@ -1,4 +1,4 @@
-"""Password generation: character sets, random selection and entropy estimates.
+"""Password, PIN and passphrase generation, with exact entropy.
 
 Pure functions only. Nothing here imports tkinter or touches the disk.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import secrets
 import string
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 MIN_LENGTH = 4
@@ -18,6 +19,13 @@ MAX_QUANTITY = 20
 MAX_ATTEMPTS = 10_000
 
 DEFAULT_SYMBOLS = string.punctuation
+
+PIN_LENGTHS = (4, 6, 8)
+
+MIN_WORDS = 4
+MAX_WORDS = 10
+# Setting name to the text placed between words.
+SEPARATORS: dict[str, str] = {"space": " ", "hyphen": "-", "period": ".", "none": ""}
 
 # Assumption: "0 O o 1 l I | and similar look-alikes" also covers the three
 # quote-like marks ` ' " which are easy to mistake for one another.
@@ -48,6 +56,15 @@ class Options:
     exclude_ambiguous: bool = False
     require_each: bool = True
     allow_repeats: bool = True
+
+
+@dataclass(frozen=True)
+class PassphraseOptions:
+    """The settings that decide what one passphrase looks like."""
+
+    words: int = 6
+    separator: str = "hyphen"  # a key of SEPARATORS
+    capitalize: bool = False
 
 
 @dataclass(frozen=True)
@@ -284,6 +301,75 @@ def estimate_entropy(options: Options) -> float:
     "require one from each set" and for "no repeated characters".
     """
     return math.log2(count_passwords(options))
+
+
+def pin_options(length: int) -> Options:
+    """Return the Options for a PIN: digits only, repeats allowed.
+
+    Raise GeneratorError unless the length is 4, 6 or 8. Generating and counting
+    then go through the same code as passwords.
+    """
+    if not _is_strict_int(length) or length not in PIN_LENGTHS:
+        raise GeneratorError("PIN length must be 4, 6 or 8.")
+    return Options(
+        length=length,
+        uppercase=False,
+        lowercase=False,
+        digits=True,
+        symbols=False,
+        exclude_ambiguous=False,
+        require_each=False,
+        allow_repeats=True,
+    )
+
+
+def _check_passphrase(options: PassphraseOptions, words: Sequence[str]) -> None:
+    """Raise GeneratorError if a passphrase cannot be made from these."""
+    if not _is_strict_int(options.words) or not MIN_WORDS <= options.words <= MAX_WORDS:
+        raise GeneratorError(
+            f"Word count must be a whole number from {MIN_WORDS} to {MAX_WORDS}."
+        )
+    if options.separator not in SEPARATORS:
+        raise GeneratorError(f"Separator must be one of: {', '.join(SEPARATORS)}.")
+    if not words:
+        raise GeneratorError("The wordlist is empty.")
+
+
+def generate_passphrase(options: PassphraseOptions, words: Sequence[str]) -> str:
+    """Return one passphrase of words drawn uniformly, with repeats allowed.
+
+    `words` is the checked list from wordlist.load_words().
+    """
+    _check_passphrase(options, words)
+    chosen = [secrets.choice(words) for _ in range(options.words)]
+    if options.capitalize:
+        chosen = [word.capitalize() for word in chosen]
+    return SEPARATORS[options.separator].join(chosen)
+
+
+def generate_passphrases(
+    options: PassphraseOptions, words: Sequence[str], quantity: int = 1
+) -> list[str]:
+    """Return `quantity` independently generated passphrases (1 to 20)."""
+    if not _is_strict_int(quantity) or not MIN_QUANTITY <= quantity <= MAX_QUANTITY:
+        raise GeneratorError(
+            f"Quantity must be a whole number from {MIN_QUANTITY} to {MAX_QUANTITY}."
+        )
+    return [generate_passphrase(options, words) for _ in range(quantity)]
+
+
+def count_passphrases(options: PassphraseOptions, words: Sequence[str]) -> int:
+    """Return the exact number of distinct passphrases for these options.
+
+    Capitalizing and the separator are fixed choices, so they add nothing.
+    """
+    _check_passphrase(options, words)
+    return len(words) ** options.words
+
+
+def passphrase_entropy(options: PassphraseOptions, words: Sequence[str]) -> float:
+    """Return the entropy, in bits, of one passphrase."""
+    return math.log2(count_passphrases(options, words))
 
 
 # Guesses per second for each attacker. Order-of-magnitude assumptions, not

@@ -21,7 +21,8 @@ from unittest import mock
 
 import generator
 import settings
-from generator import GeneratorError, Options
+import wordlist
+from generator import GeneratorError, Options, PassphraseOptions
 
 # Written out here, not taken from generator.py, so the tests check the spec.
 AMBIGUOUS = set("0Oo1lI|`'\"")
@@ -64,6 +65,17 @@ def allowed_characters(options: Options) -> set[str]:
     if options.exclude_ambiguous:
         allowed -= AMBIGUOUS
     return allowed
+
+
+def imported_modules(path: pathlib.Path) -> set[str]:
+    """Return the top-level names a Python file imports."""
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    return imported
 
 
 class PoolConstructionTests(unittest.TestCase):
@@ -446,6 +458,16 @@ class ArchitectureInvariantTests(unittest.TestCase):
         forbidden = {"tkinter", "_tkinter", "ttk", "pathlib", "os", "json", "ctypes"}
         self.assertFalse(imported & forbidden, f"Forbidden imports in generator.py: {imported & forbidden}")
 
+    def test_no_module_uses_random_or_the_network(self):
+        banned = {"random", "socket", "ssl", "urllib", "http", "ftplib", "smtplib"}
+        for path in PROJECT_ROOT.glob("*.py"):
+            self.assertFalse(imported_modules(path) & banned, path.name)
+
+    def test_wordlist_module_does_no_gui_work(self):
+        self.assertFalse(
+            imported_modules(PROJECT_ROOT / "wordlist.py") & {"tkinter", "app"}
+        )
+
 
 class SettingsTests(unittest.TestCase):
     def setUp(self):
@@ -728,6 +750,221 @@ class CrackTimeTests(unittest.TestCase):
     def test_format_duration_handles_non_finite_values(self):
         self.assertEqual(generator.format_duration(float("inf")), "unknown")
         self.assertEqual(generator.format_duration(float("nan")), "unknown")
+
+
+class PinTests(unittest.TestCase):
+    def test_only_4_6_and_8_are_accepted(self):
+        for length in (4, 6, 8):
+            self.assertEqual(generator.pin_options(length).length, length)
+        for bad in (-4, 0, 3, 5, 7, 9, 10, 128, 4.0, True, "4", None):
+            with self.assertRaisesRegex(GeneratorError, "4, 6 or 8"):
+                generator.pin_options(bad)  # type: ignore[arg-type]
+
+    def test_pins_are_digits_only_and_may_repeat(self):
+        for length in (4, 6, 8):
+            pins = [
+                generator.generate_password(generator.pin_options(length))
+                for _ in range(500)
+            ]
+            for pin in pins:
+                self.assertEqual(len(pin), length)
+                self.assertLessEqual(set(pin), set("0123456789"))
+            self.assertEqual(set("".join(pins)), set("0123456789"))
+            self.assertTrue(any(len(set(pin)) < length for pin in pins))
+
+    def test_exact_count_and_entropy(self):
+        for length, bits in ((4, 13.3), (6, 19.9), (8, 26.6)):
+            options = generator.pin_options(length)
+            self.assertEqual(generator.count_passwords(options), 10**length)
+            self.assertEqual(round(generator.estimate_entropy(options), 1), bits)
+
+    def test_online_crack_time(self):
+        name, rate = generator.ATTACK_MODELS[0]
+        self.assertEqual((name, rate), ("Online, rate-limited", 10.0))
+        for length, text in ((4, "about 8 minutes"), (6, "about 14 hours"), (8, "about 58 days")):
+            count = generator.count_passwords(generator.pin_options(length))
+            seconds = generator.expected_crack_seconds(count, rate)
+            self.assertEqual(generator.format_duration(seconds), text)
+
+
+class WordlistTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.file = pathlib.Path(self._dir.name) / "words.txt"
+        self.words = list(wordlist.load_words())
+
+    def test_bundled_list_has_7776_unique_lowercase_ascii_words(self):
+        self.assertEqual(len(self.words), 7776)
+        self.assertEqual(len(set(self.words)), 7776)
+        for word in self.words:
+            self.assertTrue(word.isascii() and word == word.lower(), word)
+
+    def test_no_word_starts_another(self):
+        ordered = sorted(self.words)
+        self.assertFalse(
+            [(a, b) for a, b in zip(ordered, ordered[1:]) if b.startswith(a)]
+        )
+
+    def test_file_carries_the_license_notice(self):
+        header = wordlist.WORDLIST_PATH.read_text(encoding="utf-8")[:600]
+        self.assertIn("Electronic Frontier Foundation", header)
+        self.assertIn("CC BY 4.0", header)
+        self.assertIn("https://creativecommons.org/licenses/by/4.0/", header)
+
+    def assert_rejected(self, words, message):
+        self.file.write_text("\n".join(words), encoding="utf-8")
+        with self.assertRaisesRegex(wordlist.WordlistError, message):
+            wordlist.load_words(self.file)
+
+    def test_bad_lists_raise_a_clear_error(self):
+        words = self.words
+        self.assert_rejected(words[:-1], "must have 7,776 words, but has 7,775")
+        self.assert_rejected(words + ["zzzzz"], "but has 7,777")
+        self.assert_rejected(words[:-1] + [words[0]], "same word twice")
+        for bad in ("Zebra", "caf\u00e9", "two words", "x1"):
+            self.assert_rejected(words[:-1] + [bad], "lowercase ASCII")
+        self.assert_rejected(words[:-1] + [words[0] + "zz"], "start of another")
+        with self.assertRaisesRegex(wordlist.WordlistError, "could not be read"):
+            wordlist.load_words(self.file.with_name("missing.txt"))
+
+
+class PassphraseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.words = wordlist.load_words()
+
+    def test_word_count(self):
+        known = set(self.words)
+        for count in range(4, 11):
+            options = PassphraseOptions(words=count, separator="space")
+            for _ in range(50):
+                chosen = generator.generate_passphrase(options, self.words).split(" ")
+                self.assertEqual(len(chosen), count)
+                self.assertLessEqual(set(chosen), known)
+
+    def test_separators_and_capitalization(self):
+        # A one-word list makes the output fully predictable.
+        cases = {
+            "space": "t-shirt t-shirt t-shirt t-shirt",
+            "hyphen": "t-shirt-t-shirt-t-shirt-t-shirt",
+            "period": "t-shirt.t-shirt.t-shirt.t-shirt",
+            "none": "t-shirtt-shirtt-shirtt-shirt",
+        }
+        for name, expected in cases.items():
+            options = PassphraseOptions(words=4, separator=name)
+            self.assertEqual(generator.generate_passphrase(options, ["t-shirt"]), expected)
+        capital = PassphraseOptions(words=4, separator="period", capitalize=True)
+        self.assertEqual(
+            generator.generate_passphrase(capital, ["t-shirt"]),
+            "T-shirt.T-shirt.T-shirt.T-shirt",
+        )
+
+    def test_impossible_settings_raise(self):
+        for bad in (3, 11, 0, 6.0, True, "6", None):
+            with self.assertRaisesRegex(GeneratorError, "from 4 to 10"):
+                generator.generate_passphrase(PassphraseOptions(words=bad), self.words)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(GeneratorError, "Separator"):
+            generator.generate_passphrase(PassphraseOptions(separator=","), self.words)
+        with self.assertRaisesRegex(GeneratorError, "empty"):
+            generator.generate_passphrase(PassphraseOptions(), [])
+
+    def test_quantity(self):
+        batch = generator.generate_passphrases(PassphraseOptions(), self.words, 20)
+        self.assertEqual(len(batch), 20)
+        for bad in (0, 21, True):
+            with self.assertRaisesRegex(GeneratorError, "from 1 to 20"):
+                generator.generate_passphrases(PassphraseOptions(), self.words, bad)
+
+    def test_exact_count_and_entropy(self):
+        for count in range(4, 11):
+            for separator, capitalize in (("hyphen", False), ("none", True)):
+                options = PassphraseOptions(count, separator, capitalize)
+                self.assertEqual(
+                    generator.count_passphrases(options, self.words), 7776**count
+                )
+                self.assertAlmostEqual(
+                    generator.passphrase_entropy(options, self.words),
+                    math.log2(7776) * count,
+                    places=9,
+                )
+
+    def test_word_draws_are_uniform(self):
+        options = PassphraseOptions(words=10, separator="space")
+        counts: collections.Counter = collections.Counter()
+        for _ in range(100_000):  # 1,000,000 word draws
+            counts.update(generator.generate_passphrase(options, self.words).split(" "))
+        self.assertEqual(sum(counts.values()), 1_000_000)
+        self.assertFalse(set(counts) - set(self.words))
+        expected = 1_000_000 / len(self.words)
+        chi_square = sum(
+            (counts.get(word, 0) - expected) ** 2 / expected for word in self.words
+        )
+        degrees = len(self.words) - 1
+        self.assertLess(chi_square, degrees + 5 * math.sqrt(2 * degrees))
+
+
+class ModeSettingsTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.file = pathlib.Path(self._dir.name) / "settings.json"
+
+    def test_defaults(self):
+        expected = {
+            "mode": "password",
+            "pin_length": 6,
+            "passphrase_words": 6,
+            "passphrase_separator": "hyphen",
+            "passphrase_capitalize": False,
+            "show_passwords": False,
+        }
+        for key, value in expected.items():
+            self.assertEqual(settings.DEFAULTS[key], value, key)
+
+    def test_new_keys_round_trip(self):
+        values = dict(
+            settings.DEFAULTS,
+            mode="passphrase",
+            pin_length=8,
+            passphrase_words=9,
+            passphrase_separator="none",
+            passphrase_capitalize=True,
+        )
+        settings.save_settings(values, self.file)
+        self.assertEqual(settings.load_settings(self.file), values)
+
+    def test_invalid_values_clamp_or_default(self):
+        cases = [
+            ("mode", "  PIN ", "pin"),
+            ("mode", "words", "password"),
+            ("mode", 2, "password"),
+            ("pin_length", "8", 8),
+            ("pin_length", 100, 8),
+            ("pin_length", -1, 4),
+            ("pin_length", 5, 6),
+            ("pin_length", 7, 6),
+            ("pin_length", "four", 6),
+            ("passphrase_words", 1, 4),
+            ("passphrase_words", 99, 10),
+            ("passphrase_words", None, 6),
+            ("passphrase_separator", "Period", "period"),
+            ("passphrase_separator", ",", "hyphen"),
+            ("passphrase_capitalize", "true", True),
+            ("passphrase_capitalize", 1, False),
+        ]
+        for key, value, expected in cases:
+            self.assertEqual(
+                settings.sanitize_settings({key: value})[key], expected, (key, value)
+            )
+
+    def test_pins_and_passphrases_are_never_stored(self):
+        dirty = dict(settings.DEFAULTS, pin="4821", passphrase="secret-words-here")
+        settings.save_settings(dirty, self.file)
+        text = self.file.read_text(encoding="utf-8")
+        self.assertNotIn("4821", text)
+        self.assertNotIn("secret-words-here", text)
+        self.assertEqual(set(json.loads(text)), set(settings.DEFAULTS))
 
 
 if __name__ == "__main__":

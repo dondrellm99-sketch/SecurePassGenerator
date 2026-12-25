@@ -17,6 +17,7 @@ import tempfile
 import time
 import tkinter as tk
 import unittest
+from tkinter import font as tkfont
 
 import app
 import settings
@@ -139,10 +140,150 @@ class WindowTests(unittest.TestCase):
 
     def test_window_fits_a_small_screen(self):
         self.put("quantity", "20")
-        self.window.generate()
+        for mode in settings.MODES:
+            self.click("mode", mode)
+            self.assertLessEqual(self.root.winfo_reqwidth(), 1024, mode)
+            self.assertLessEqual(self.root.winfo_reqheight(), 720, mode)
+
+    def click(self, setting, value):
+        """Press and release the mouse on one of the choice buttons."""
+        button = self.window._segments[setting][value]
+        button.event_generate("<ButtonPress-1>", x=5, y=5)
+        button.event_generate("<ButtonRelease-1>", x=5, y=5)
         self.root.update()
-        self.assertLessEqual(self.root.winfo_reqwidth(), 1024)
-        self.assertLessEqual(self.root.winfo_reqheight(), 720)
+
+    def check_pin(self, length, duration):
+        pin = self.window.entries[0].get()
+        self.assertTrue(len(pin) == length and pin.isdigit(), "not the right PIN")
+        self.assertEqual(
+            self.window._crack_label.cget("text"),
+            f"Online, rate-limited: {duration} to guess",
+        )
+        shown = " ".join(
+            (
+                self.window._entropy_label.cget("text"),
+                self.window.strength.get(),
+                self.window._crack_label.cget("text"),
+            )
+        ).lower()
+        for banned in ("weak", "fair", "strong", "offline"):
+            self.assertNotIn(banned, shown)
+
+    def test_mode_switching(self):
+        window = self.window
+        self.assertEqual(window.mode, "password")
+        self.assertFalse(window._notes.winfo_viewable())
+
+        self.click("mode", "passphrase")
+        self.click("passphrase_separator", "space")
+        self.assertTrue(window.capitalize_check.winfo_viewable())
+        self.assertFalse(window.length_slider.winfo_viewable())
+        self.assertFalse(window.require_check.winfo_viewable())
+        self.assertFalse(window._warning_label.winfo_viewable())
+        self.assertEqual(len(window.entries[0].get().split(" ")), 6)
+        self.assertIn("77.5 bits", window._entropy_label.cget("text"))
+        self.assertIn("Offline, fast hash", window._crack_label.cget("text"))
+        self.assertNotIn("Online", window._crack_label.cget("text"))
+
+        self.click("mode", "pin")
+        self.assertFalse(window.capitalize_check.winfo_viewable())
+        self.assertFalse(window.strength_bar.winfo_viewable())
+        self.check_pin(6, "about 14 hours")
+        self.click("pin_length", "4")
+        self.check_pin(4, "about 8 minutes")
+        self.click("pin_length", "8")
+        self.check_pin(8, "about 58 days")
+
+        self.click("mode", "password")
+        self.assertFalse(window._warning_label.winfo_viewable())
+        self.assertTrue(window.length_slider.winfo_viewable())
+        self.assertTrue(window.strength_bar.winfo_viewable())
+        self.assertEqual(len(window.entries[0].get()), 16)
+
+    def test_pin_warning_stays_up(self):
+        self.click("mode", "pin")
+        for quantity in ("1", "20", "0"):  # 0 is invalid and shows an error
+            self.put("quantity", quantity)
+            self.assertTrue(self.window._warning_label.winfo_viewable(), quantity)
+            self.assertEqual(
+                self.window._warning_label.cget("text"),
+                "For systems that lock out repeated guesses. "
+                "Not a password substitute.",
+            )
+
+    def test_masking_is_on_by_default_in_every_mode(self):
+        self.assertFalse(self.window.vars["show_passwords"].get())
+        self.put("quantity", "3")
+        for mode in settings.MODES:
+            self.click("mode", mode)
+            shown = [str(entry.cget("show")) for entry in self.window.entries]
+            self.assertEqual(shown, [app.MASK_CHARACTER] * 3, mode)
+
+    def test_a_shown_passphrase_is_never_cut_off(self):
+        self.click("mode", "passphrase")
+        self.put("passphrase_words", "10")
+        self.put("quantity", "2")
+        for separator in ("hyphen", "none"):
+            self.click("passphrase_separator", separator)
+            self.put("show_passwords", True)
+            for entry, label in self.window._wraps:
+                self.assertTrue(label.winfo_viewable(), separator)
+                self.assertFalse(entry.winfo_viewable(), separator)
+                whole = label.cget("text").replace("\n", "") == entry.get()
+                self.assertTrue(whole, "not the whole passphrase")
+                one_line = label.winfo_reqwidth() <= label.winfo_width()
+                self.assertTrue(one_line, "wider than its space")
+                tall = tkfont.Font(font=label.cget("font")).metrics("linespace")
+                self.assertGreater(label.winfo_reqheight(), tall * 1.5, separator)
+            self.put("show_passwords", False)
+            for entry, label in self.window._wraps:
+                self.assertTrue(entry.winfo_viewable(), separator)
+                self.assertFalse(label.winfo_viewable(), separator)
+                self.assertEqual(label.cget("text"), "")
+
+    def test_copy_and_clear_work_in_every_mode(self):
+        for mode in settings.MODES:
+            self.click("mode", mode)
+            value = self.window.entries[0].get()
+            self.window.copy_primary()
+            self.root.update()
+            self.assertTrue(self.outside(READ) == value, f"{mode}: not copied")
+            self.window.clear_clipboard()
+            self.root.update()
+            self.assertTrue(self.outside(READ) == "", f"{mode}: not cleared")
+
+    def test_mode_and_passphrase_settings_survive_a_restart(self):
+        self.click("mode", "passphrase")
+        self.click("passphrase_separator", "period")
+        self.put("passphrase_words", "8")
+        self.put("passphrase_capitalize", True)
+        self.window.close()
+        self.open_window()
+        self.assertEqual(self.window.mode, "passphrase")
+        value = self.window.entries[0].get()
+        self.assertTrue(value.count(".") == 7 and value[0].isupper(), "lost settings")
+
+    def test_switching_modes_never_cuts_off_controls(self):
+        self.put("reduced_motion", True)  # the drawer opens at once
+        self.window.toggle_drawer()
+        self.root.update()
+        for mode in ("pin", "passphrase", "password", "pin", "password"):
+            self.click("mode", mode)
+            limit = self.root.winfo_screenheight() - 80
+            needed = min(self.root.winfo_reqheight(), limit)
+            self.assertGreaterEqual(self.root.winfo_height(), needed, mode)
+            drawer = self.window._drawer_content.winfo_reqheight()
+            self.assertEqual(self.window._drawer_clip.winfo_height(), drawer, mode)
+
+        # Content that grows later must not be cut off either.
+        self.click("mode", "passphrase")
+        self.put("passphrase_words", "10")
+        self.put("quantity", "20")
+        self.put("show_passwords", True)
+        settled = time.time() + 0.5
+        self.pump_while(lambda: time.time() < settled)
+        needed = min(self.root.winfo_reqheight(), self.root.winfo_screenheight() - 80)
+        self.assertGreaterEqual(self.root.winfo_height(), needed)
 
     def test_other_programs_see_the_copy_and_the_auto_clear(self):
         password = self.copy_first_password()

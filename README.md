@@ -1,14 +1,31 @@
 # SecurePassGenerator
 
-A cross-platform desktop password generator built strictly with the Python
-standard library and Tkinter — no third-party runtime dependencies, no network
-access, and no password persistence.
+A cross-platform desktop password, passphrase and PIN generator built strictly
+with the Python standard library and Tkinter — no third-party runtime
+dependencies, no network access, and nothing generated is ever saved.
+
+## Modes
+
+Choose **Password**, **Passphrase** or **PIN** at the top of the window. Each
+shows only its own controls. Masking, copying and clipboard auto-clear work the
+same way in all three, and the chosen mode is remembered.
+
+- **Password:** 4–128 characters from the character sets you enable.
+- **Passphrase:** 4–10 words (default 6) drawn from the EFF large wordlist,
+  joined by a space, hyphen, period or nothing, optionally capitalized. Each
+  word adds about 12.9 bits. The separator and capitals add none. A shown
+  passphrase wraps so you can read all of it. Guessing times are shown for
+  offline attackers.
+- **PIN:** 4, 6 or 8 digits (default 6), for systems that lock out repeated
+  guesses. **Not a password substitute.** It gets no strength label, and only
+  the online, rate-limited guessing time is shown.
 
 ## Project structure
 
 - `generator.py` — Pure functions with no GUI or disk imports. Builds character
-  pools, sanitizes custom symbols, generates passwords via `secrets` (CSPRNG),
-  and estimates entropy.
+  pools, sanitizes custom symbols, generates passwords, PINs and passphrases via
+  `secrets` (CSPRNG), and computes entropy from exact counts.
+- `wordlist.py` — Loads and checks `wordlists/eff_large_wordlist.txt`.
 - `app.py` — Quiet, flat Tkinter GUI calling `generator.py`, featuring dual
   toggleable themes, hairline 1px grids, live policy validation/regeneration,
   keyboard shortcuts, and restrained `reduced_motion`-aware transitions.
@@ -17,8 +34,9 @@ access, and no password persistence.
   default partial, corrupt, or out-of-range values safely.
 - `tests/test_generator.py` — `unittest` suite covering pool construction,
   constraints, impossible settings, exact entropy (checked against brute-force
-  counts), chi-square uniformity, crack-time estimates, architectural
-  invariants, and `settings.py` clamping/security behavior.
+  counts), chi-square uniformity of characters and words, PINs, passphrases,
+  wordlist checks, crack-time estimates, architectural invariants, and
+  `settings.py` clamping/security behavior.
 - `docs/THREAT_MODEL.md` — adversaries, assumptions, and controls.
 - `tests/smoke_gui.py` — Optional real-window GUI and clipboard smoke tests.
 
@@ -80,9 +98,9 @@ and `"reduced_motion": true | false`.
 - **Config path:** settings are saved atomically when closing the app to:
   - Windows: `%APPDATA%\pwgen\settings.json`
   - macOS / Linux: `~/.config/pwgen/settings.json`
-- **Settings only, never passwords:** `settings.py` strictly whitelists known
-  preference keys and never writes generated passwords, clipboard snapshots, or
-  history to disk.
+- **Settings only, never secrets:** `settings.py` strictly whitelists known
+  preference keys and never writes generated passwords, passphrases, PINs,
+  clipboard snapshots, or history to disk.
 - **Postel's law:** missing, partial, wrong-type, or out-of-range values in
   `settings.json` are safely clamped or defaulted without crashing.
 - **Clipboard hygiene:** copied passwords are automatically cleared after the
@@ -106,6 +124,16 @@ and `"reduced_motion": true | false`.
 - **Threat model:** see `docs/THREAT_MODEL.md` for adversaries, assumptions,
   and the controls that address them.
 
+## Wordlist attribution
+
+`wordlists/eff_large_wordlist.txt` is the
+[EFF large wordlist](https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases)
+by the Electronic Frontier Foundation, used under the
+[Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/)
+in line with [EFF's copyright policy](https://www.eff.org/copyright). The only
+change is a comment header with this notice. The words are unmodified. EFF does
+not endorse this project.
+
 ## Test
 
 Run the unit test suite (requires no display):
@@ -118,6 +146,12 @@ For verbose output (use `python3` on macOS/Linux or `py` on Windows):
 
 ```bash
 python3 -m unittest discover -s tests -v
+```
+
+Run only the PIN, passphrase and wordlist tests:
+
+```bash
+python3 -m unittest discover -s tests -k Pin -k Passphrase -k Wordlist -v
 ```
 
 Run the optional live-window GUI & clipboard smoke tests (**warning:** these
@@ -137,11 +171,14 @@ python3 -m pip install pyinstaller
 ```
 
 - **Windows** (`dist\pwgen.exe`):
-  `py -m PyInstaller --onefile --windowed --name pwgen app.py`
+  `py -m PyInstaller --onefile --windowed --name pwgen --add-data "wordlists/eff_large_wordlist.txt:wordlists" app.py`
 - **macOS** (`dist/PasswordGenerator.app`):
-  `python3 -m PyInstaller --windowed --name PasswordGenerator app.py`
+  `python3 -m PyInstaller --windowed --name PasswordGenerator --add-data "wordlists/eff_large_wordlist.txt:wordlists" app.py`
 - **macOS single binary** (`dist/pwgen`):
-  `python3 -m PyInstaller --onefile --name pwgen app.py`
+  `python3 -m PyInstaller --onefile --name pwgen --add-data "wordlists/eff_large_wordlist.txt:wordlists" app.py`
 
-Tested with PyInstaller 6.22.3 on macOS (Homebrew Python 3.15) and on Windows
-by the GitHub Actions check.
+`--add-data` puts the wordlist inside the build. Without it, passphrase mode
+reports that the wordlist could not be read.
+
+The single-file build was tested with PyInstaller 6.22.3 on macOS (Homebrew
+Python 3.15). The GitHub Actions check builds and starts the Windows version.

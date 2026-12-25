@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import re
 import time
 import tkinter as tk
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from typing import Any, Callable
 
 import generator
 import settings
+import wordlist
 
 MASK_CHARACTER = "\u2022"
 OPTION_FLAGS = (
@@ -30,7 +32,19 @@ OPTION_FLAGS = (
     "require_each",
     "allow_repeats",
 )
-GENERATION_KEYS = frozenset(OPTION_FLAGS) | {"length", "custom_symbols", "quantity"}
+GENERATION_KEYS = frozenset(OPTION_FLAGS) | {
+    "length",
+    "custom_symbols",
+    "quantity",
+    "pin_length",
+    "passphrase_words",
+    "passphrase_separator",
+    "passphrase_capitalize",
+}
+MODE_CHOICES = (("password", "Password"), ("passphrase", "Passphrase"), ("pin", "PIN"))
+SEPARATOR_CHOICES = tuple((name, name.capitalize()) for name in generator.SEPARATORS)
+PIN_CHOICES = tuple((str(length), str(length)) for length in generator.PIN_LENGTHS)
+PIN_WARNING = "For systems that lock out repeated guesses. Not a password substitute."
 
 
 # -- Themes & Typography -----------------------------------------------------
@@ -404,6 +418,11 @@ class FlatButton(tk.Canvas):
             self.configure(cursor="arrow" if disabled else "hand2")
             self._redraw()
 
+    def set_variant(self, variant: str) -> None:
+        if variant != self._variant:
+            self._variant = variant
+            self._redraw()
+
     def set_text(self, text: str) -> None:
         self._base_text = text
         if not self._confirming:
@@ -484,6 +503,10 @@ class FlatButton(tk.Canvas):
             fill = t.accent_hover if (self._hovered or self._pressed) else t.accent
             outline = t.fg if self._focused else fill
             fg = t.accent_fg
+        elif self._variant == "selected":
+            fill = t.hover
+            outline = t.fg if self._focused else t.accent
+            fg = t.fg
         elif self._variant == "ghost":
             fill = t.hover if (self._hovered or self._pressed) else getattr(t, self._surface_key)
             outline = t.accent if self._focused else t.border
@@ -927,6 +950,20 @@ class PasswordGeneratorApp:
         root.title("Password Generator")
         root.minsize(540, 440)
 
+        # A damaged wordlist only disables passphrase mode, with the reason shown.
+        self.words: tuple[str, ...] = ()
+        self.wordlist_problem: str | None = None
+        try:
+            self.words = wordlist.load_words()
+        except wordlist.WordlistError as error:
+            self.wordlist_problem = str(error)
+
+        # Widgets that only need the card colors, collected for apply_theme.
+        self._surface_frames: list[tk.Frame] = []
+        self._field_labels: list[tk.Label] = []
+        self._extra_buttons: list[FlatButton] = []
+        self._segments: dict[str, dict[str, FlatButton]] = {}
+
         self._build_widgets()
         self.apply_theme()
 
@@ -937,12 +974,15 @@ class PasswordGeneratorApp:
                 variable.trace_add("write", lambda *_: self._on_motion_var())
             elif name == "show_passwords":
                 variable.trace_add("write", lambda *_: self.apply_mask())
+            elif name == "mode":
+                variable.trace_add("write", lambda *_: self._on_mode_changed())
             else:
                 variable.trace_add(
                     "write",
                     lambda *_args, key=name: self._on_setting_changed(key),
                 )
 
+        self._show_mode_widgets()
         self.refresh()
         self._ready = True
         if not self.problem():
@@ -954,7 +994,85 @@ class PasswordGeneratorApp:
         if self.windowing == "aqua":
             root.createcommand("tk::mac::Quit", self.close)
 
+    @property
+    def mode(self) -> str:
+        """Return "password", "passphrase" or "pin"."""
+        mode = str(self.vars["mode"].get())
+        return mode if mode in settings.MODES else "password"
+
     # -- Layout Construction -------------------------------------------------
+
+    def _wrapping_label(self, parent: tk.Misc) -> tk.Label:
+        """Return a label that fits its column and wraps its `full_text`."""
+        # width=1 lets the column, not the text, decide how wide the label is.
+        label = tk.Label(
+            parent, width=1, anchor="w", justify="left", borderwidth=0, padx=0
+        )
+        label.full_text = ""  # type: ignore[attr-defined]
+        label.bind("<Configure>", lambda _e: self._wrap(label))
+        return label
+
+    def _wrap(self, label: tk.Label) -> None:
+        """Break the label's text after a space, hyphen or period where possible."""
+        width = label.winfo_width() - 4
+        if width < 50:
+            # Not laid out yet. Guess the width at the window's default size, so
+            # the window opens at its final height. macOS Tk can draw a window
+            # wrongly if it grows just after appearing. <Configure> corrects it.
+            width = 400
+        font = tkfont.Font(root=self.root, font=label.cget("font"))
+        lines = [""]
+        for piece in re.split(r"(?<=[ .\-])", label.full_text):  # type: ignore[attr-defined]
+            if lines[-1] and font.measure(lines[-1] + piece) > width:
+                lines.append("")
+            lines[-1] += piece
+        wrapped = "\n".join(lines)
+        # wraplength breaks text that has nowhere better (the "none" separator).
+        if label.cget("text") != wrapped or int(str(label.cget("wraplength"))) != width:
+            label.configure(text=wrapped, wraplength=width)
+            self._schedule_fit()
+
+    def _schedule_fit(self) -> None:
+        """Fit the window once layout has settled, after the content has grown."""
+        if self._ready:
+            self.animator.delay("fit_window", 30, self._fit_window)
+
+    def _frame(self, parent: tk.Misc) -> tk.Frame:
+        """Return a borderless frame that follows the card color."""
+        frame = tk.Frame(parent, highlightthickness=0, borderwidth=0)
+        self._surface_frames.append(frame)
+        return frame
+
+    def _field_label(self, parent: tk.Misc, text: str) -> tk.Label:
+        label = tk.Label(parent, text=text)
+        self._field_labels.append(label)
+        return label
+
+    def _segmented(
+        self,
+        parent: tk.Misc,
+        name: str,
+        choices: tuple[tuple[str, str], ...],
+        width: int,
+    ) -> tk.Frame:
+        """Return a row of buttons that each set one value of a setting."""
+        row = self._frame(parent)
+        buttons: dict[str, FlatButton] = {}
+        for value, label in choices:
+            button = FlatButton(
+                row,
+                animator=self.animator,
+                text=label,
+                command=lambda v=value: self.vars[name].set(v),
+                variant="ghost",
+                width=width,
+                height=26,
+            )
+            button.pack(side="left", padx=(0, 4))
+            buttons[value] = button
+            self._extra_buttons.append(button)
+        self._segments[name] = buttons
+        return row
 
     def _build_widgets(self) -> None:
         self.main = tk.Frame(self.root, padx=18, pady=14, highlightthickness=0, borderwidth=0)
@@ -1009,14 +1127,14 @@ class PasswordGeneratorApp:
         card.columnconfigure(0, weight=1)
         self._vault_card = card
 
-        # Row 0: Section label + clean single entropy readout
+        # Row 0: Mode selector + clean single entropy readout
         meta = tk.Frame(card, highlightthickness=0, borderwidth=0)
         meta.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         meta.columnconfigure(1, weight=1)
         self._vault_meta = meta
 
-        self._vault_label = tk.Label(meta, text="PASSWORD")
-        self._vault_label.grid(row=0, column=0, sticky="w")
+        selector = self._segmented(meta, "mode", MODE_CHOICES, width=88)
+        selector.grid(row=0, column=0, sticky="w")
 
         self._entropy_label = tk.Label(meta, text="")
         self._entropy_label.grid(row=0, column=2, sticky="e")
@@ -1037,6 +1155,12 @@ class PasswordGeneratorApp:
         self.vault_entry.configure(state="readonly")
         self.vault_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
+        # A shown passphrase takes this place, on as many lines as it needs.
+        self._vault_wrap = self._wrapping_label(well)
+        self._vault_wrap.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self._vault_wrap.grid_remove()
+        self._wraps = [(self.vault_entry, self._vault_wrap)]
+
         self.reveal_button = FlatButton(
             well,
             animator=self.animator,
@@ -1053,9 +1177,22 @@ class PasswordGeneratorApp:
         self.strength_bar = FlatStrengthBar(card)
         self.strength_bar.grid(row=2, column=0, sticky="ew", pady=(6, 10))
 
-        # Row 3: Inline error banner (hidden unless settings are invalid)
+        # Row 3: PIN warning and guessing times (PIN and passphrase modes)
+        self._notes = self._frame(card)
+        self._notes.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self._warning_label = tk.Label(
+            self._notes, text=PIN_WARNING, anchor="w", justify="left", wraplength=470
+        )
+        self._warning_label.pack(fill="x")
+        self._crack_label = tk.Label(
+            self._notes, anchor="w", justify="left", wraplength=490
+        )
+        self._crack_label.pack(fill="x")
+        self._notes.grid_remove()
+
+        # Row 4: Inline error banner (hidden unless settings are invalid)
         self._error_slot = tk.Frame(card, highlightthickness=0, borderwidth=0)
-        self._error_slot.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self._error_slot.grid(row=4, column=0, sticky="ew", pady=(0, 8))
         self._error_slot.columnconfigure(0, weight=1)
         self._error_slot.grid_remove()
 
@@ -1070,9 +1207,9 @@ class PasswordGeneratorApp:
         )
         self._error_label.pack(fill="x", expand=True)
 
-        # Row 4: Primary CTA (Copy) + Secondary (Regenerate)
+        # Row 5: Primary CTA (Copy) + Secondary (Regenerate)
         actions = tk.Frame(card, highlightthickness=0, borderwidth=0)
-        actions.grid(row=4, column=0, sticky="ew")
+        actions.grid(row=5, column=0, sticky="ew")
         actions.columnconfigure(0, weight=3)
         actions.columnconfigure(1, weight=2)
         self._actions_row = actions
@@ -1099,9 +1236,9 @@ class PasswordGeneratorApp:
         )
         self.generate_button.grid(row=0, column=1, sticky="ew")
 
-        # Row 5: Scrollable batch output (auto-shown only when quantity > 1)
+        # Row 6: Scrollable batch output (auto-shown only when quantity > 1)
         self.results_area = self._build_batch_area(card)
-        self.results_area.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        self.results_area.grid(row=6, column=0, sticky="ew", pady=(10, 0))
         self.results_area.grid_remove()
         return card
 
@@ -1148,8 +1285,87 @@ class PasswordGeneratorApp:
     def _build_controls(self, parent: tk.Misc) -> tk.Frame:
         card = tk.Frame(parent, padx=14, pady=12, highlightthickness=1, borderwidth=0)
         card.columnconfigure(0, weight=1)
-        card.columnconfigure(1, weight=1)
         self._controls_card = card
+        self._panels = {
+            "password": self._build_password_panel(card),
+            "passphrase": self._build_passphrase_panel(card),
+            "pin": self._build_pin_panel(card),
+        }
+        for panel in self._panels.values():
+            panel.grid(row=0, column=0, sticky="ew")
+        return card
+
+    def _build_passphrase_panel(self, parent: tk.Misc) -> tk.Frame:
+        panel = self._frame(parent)
+        panel.columnconfigure(0, weight=1)
+
+        words_row = self._frame(panel)
+        words_row.grid(row=0, column=0, sticky="ew")
+        words_row.columnconfigure(1, weight=1)
+        self._field_label(words_row, "Words").grid(row=0, column=0, sticky="w", padx=(0, 10))
+        self.words_slider = FlatSlider(
+            words_row,
+            generator.MIN_WORDS,
+            generator.MAX_WORDS,
+            on_change=lambda value: self._on_slider_change("passphrase_words", value),
+        )
+        self.words_slider.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+
+        stepper = self._frame(words_row)
+        stepper.grid(row=0, column=2, sticky="e")
+        fewer, more = (
+            FlatButton(
+                stepper,
+                animator=self.animator,
+                text=text,
+                command=lambda d=delta: self._nudge_number("passphrase_words", d),
+                variant="ghost",
+                width=26,
+                height=26,
+            )
+            for text, delta in (("\u2212", -1), ("+", 1))
+        )
+        self._extra_buttons += [fewer, more]
+        fewer.pack(side="left")
+        self.words_entry = tk.Entry(
+            stepper,
+            textvariable=self.vars["passphrase_words"],
+            width=4,
+            justify="center",
+            borderwidth=0,
+            highlightthickness=1,
+        )
+        self.words_entry.pack(side="left", padx=4, ipady=3)
+        more.pack(side="left")
+
+        self._words_divider = tk.Frame(panel, height=1, highlightthickness=0, borderwidth=0)
+        self._words_divider.grid(row=1, column=0, sticky="ew", pady=(10, 8))
+
+        separator_row = self._frame(panel)
+        separator_row.grid(row=2, column=0, sticky="ew")
+        self._field_label(separator_row, "Separator").pack(side="left", padx=(0, 10))
+        self._segmented(
+            separator_row, "passphrase_separator", SEPARATOR_CHOICES, width=70
+        ).pack(side="left")
+
+        self.capitalize_check = FlatCheckbox(
+            panel,
+            self.vars["passphrase_capitalize"],  # type: ignore[arg-type]
+            "Capitalize each word",
+        )
+        self.capitalize_check.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        return panel
+
+    def _build_pin_panel(self, parent: tk.Misc) -> tk.Frame:
+        panel = self._frame(parent)
+        self._field_label(panel, "PIN length").pack(side="left", padx=(0, 10))
+        self._segmented(panel, "pin_length", PIN_CHOICES, width=48).pack(side="left")
+        return panel
+
+    def _build_password_panel(self, parent: tk.Misc) -> tk.Frame:
+        card = self._frame(parent)
+        card.columnconfigure(0, weight=1)
+        card.columnconfigure(1, weight=1)
 
         # Length row
         length_row = tk.Frame(card, highlightthickness=0, borderwidth=0)
@@ -1164,7 +1380,7 @@ class PasswordGeneratorApp:
             length_row,
             generator.MIN_LENGTH,
             generator.MAX_LENGTH,
-            on_change=self._on_slider_change,
+            on_change=lambda value: self._on_slider_change("length", value),
         )
         self.length_slider.grid(row=0, column=1, sticky="ew", padx=(0, 10))
 
@@ -1254,12 +1470,19 @@ class PasswordGeneratorApp:
         self._drawer_divider = tk.Frame(content, height=1, highlightthickness=0, borderwidth=0)
         self._drawer_divider.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
 
-        # Custom symbols
-        self._sym_label = tk.Label(content, text="Custom symbols")
-        self._sym_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        # Password-only policy, hidden in the other modes
+        policy = self._frame(content)
+        policy.grid(row=1, column=0, columnspan=2, sticky="ew")
+        policy.columnconfigure(0, weight=1)
+        policy.columnconfigure(1, weight=1)
+        self._policy_frame = policy
 
-        sym_row = tk.Frame(content, highlightthickness=0, borderwidth=0)
-        sym_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        # Custom symbols
+        self._sym_label = tk.Label(policy, text="Custom symbols")
+        self._sym_label.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+
+        sym_row = tk.Frame(policy, highlightthickness=0, borderwidth=0)
+        sym_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         sym_row.columnconfigure(0, weight=1)
         self._sym_row = sym_row
 
@@ -1284,22 +1507,22 @@ class PasswordGeneratorApp:
 
         # Policy toggles
         self.require_check = FlatCheckbox(
-            content,
+            policy,
             self.vars["require_each"],  # type: ignore[arg-type]
             "Require one from each set",
         )
-        self.require_check.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 10))
+        self.require_check.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 10))
 
         self.repeats_check = FlatCheckbox(
-            content,
+            policy,
             self.vars["allow_repeats"],  # type: ignore[arg-type]
             "Allow repeated characters",
         )
-        self.repeats_check.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 10))
+        self.repeats_check.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 10))
 
         # Quantity & auto-clear row
         bottom = tk.Frame(content, highlightthickness=0, borderwidth=0)
-        bottom.grid(row=4, column=0, columnspan=2, sticky="ew")
+        bottom.grid(row=2, column=0, columnspan=2, sticky="ew")
         bottom.columnconfigure(0, weight=1)
         bottom.columnconfigure(1, weight=2)
         self._drawer_bottom = bottom
@@ -1562,12 +1785,17 @@ class PasswordGeneratorApp:
         self._controls_divider.configure(bg=t.divider)
         self._drawer_divider.configure(bg=t.divider)
 
-        self._vault_label.configure(
-            text="PASSWORD" if t.mono_ui else "Password",
-            bg=t.surface,
-            fg=t.fg_muted,
-            font=f.section,
-        )
+        for frame in self._surface_frames:
+            frame.configure(bg=t.surface)
+        for label in self._field_labels:
+            label.configure(bg=t.surface, fg=t.fg_muted, font=f.small)
+        for button in self._extra_buttons:
+            button.apply_theme(t, f)
+        self._warning_label.configure(bg=t.surface, fg=t.fair, font=f.small)
+        self._crack_label.configure(bg=t.surface, fg=t.fg_muted, font=f.small)
+        self._words_divider.configure(bg=t.divider)
+        self.words_slider.apply_theme(t, f)
+        self.capitalize_check.apply_theme(t, f)
         self._entropy_label.configure(bg=t.surface, font=f.small)
 
         self._password_well.configure(
@@ -1587,6 +1815,9 @@ class PasswordGeneratorApp:
         )
         self.reveal_button.apply_theme(t, f)
         self.strength_bar.apply_theme(t, f)
+        for entry, label in self._wraps:
+            font = f.vault if entry is self.vault_entry else f.mono
+            label.configure(bg=t.input_bg, fg=t.fg, font=font)
 
         self._error_box.configure(bg=t.input_bg, highlightbackground=t.weak, highlightcolor=t.weak)
         self._error_label.configure(bg=t.input_bg, fg=t.weak, font=f.small)
@@ -1606,7 +1837,13 @@ class PasswordGeneratorApp:
         for lbl in (self._length_label, self._sym_label, self._qty_label, self._clr_label):
             lbl.configure(bg=t.surface, fg=t.fg_muted, font=f.small)
 
-        for entry in (self.length_entry, self.symbols_entry, self.quantity_entry, self.clear_entry):
+        for entry in (
+            self.length_entry,
+            self.words_entry,
+            self.symbols_entry,
+            self.quantity_entry,
+            self.clear_entry,
+        ):
             entry.configure(
                 bg=t.input_bg,
                 disabledbackground=t.surface,
@@ -1675,6 +1912,16 @@ class PasswordGeneratorApp:
             **{name: bool(self.vars[name].get()) for name in OPTION_FLAGS},
         )
 
+    def current_passphrase_options(self) -> generator.PassphraseOptions | None:
+        words = self._parse("passphrase_words")
+        if words is None:
+            return None
+        return generator.PassphraseOptions(
+            words=words,
+            separator=str(self.vars["passphrase_separator"].get()),
+            capitalize=bool(self.vars["passphrase_capitalize"].get()),
+        )
+
     def current_settings(self) -> dict[str, Any]:
         """Return settings only (never passwords), preserving last valid ints."""
         return {
@@ -1683,14 +1930,69 @@ class PasswordGeneratorApp:
         }
 
     def problem(self) -> str | None:
-        options = self.current_options()
-        if options is None:
-            return self._range_message("length", "Length")
+        """Return why the current mode's settings cannot be used, or None."""
         return (
-            generator.find_problem(options)
+            self._mode_problem()
             or self._range_message("quantity", "Quantity")
             or self._range_message("clear_seconds", "Clipboard auto-clear")
         )
+
+    def _mode_problem(self) -> str | None:
+        if self.mode == "pin":
+            if self._parse("pin_length") in generator.PIN_LENGTHS:
+                return None
+            return "PIN length must be 4, 6 or 8."
+        if self.mode == "passphrase":
+            return self.wordlist_problem or self._range_message(
+                "passphrase_words", "Word count"
+            )
+        options = self.current_options()
+        if options is None:
+            return self._range_message("length", "Length")
+        return generator.find_problem(options)
+
+    def _request(self) -> tuple[object, int] | None:
+        """Return (options, quantity) for the current mode, or None if unusable."""
+        if self.problem() is not None:
+            return None
+        if self.mode == "passphrase":
+            options: object = self.current_passphrase_options()
+        elif self.mode == "pin":
+            options = generator.pin_options(self._parse("pin_length"))
+        else:
+            options = self.current_options()
+        return options, self._parse("quantity")
+
+    def _keyspace(self) -> int | None:
+        """Return how many secrets the current settings allow, or None."""
+        if self._mode_problem() is not None:
+            return None
+        if self.mode == "passphrase":
+            return generator.count_passphrases(
+                self.current_passphrase_options(), self.words
+            )
+        if self.mode == "pin":
+            options = generator.pin_options(self._parse("pin_length"))
+        else:
+            options = self.current_options()
+        return generator.count_passwords(options)
+
+    def _crack_text(self, count: int) -> str:
+        """Return the guessing-time lines. Password mode shows none."""
+        def duration(rate: float) -> str:
+            seconds = generator.expected_crack_seconds(count, rate)
+            return generator.format_duration(seconds)
+
+        if self.mode == "pin":
+            name, rate = generator.ATTACK_MODELS[0]  # online only, never offline
+            return f"{name}: {duration(rate)} to guess"
+        if self.mode == "passphrase":
+            offline = generator.ATTACK_MODELS[:0:-1]  # fastest first
+            return "\n".join(
+                ["Expected time to guess:"]
+                + [f"{name}: {duration(rate)}" for name, rate in offline]
+            )
+        return ""
 
     # -- Reacting to User & Policy Changes -----------------------------------
 
@@ -1698,15 +2000,53 @@ class PasswordGeneratorApp:
         self.refresh()
         if not self._ready or key not in GENERATION_KEYS:
             return
-        if self.problem() is not None:
-            return
-        options = self.current_options()
-        qty = self._parse("quantity")
-        if options is None or qty is None:
-            return
-        sig = (options, qty)
-        if sig != self._last_gen_signature:
+        request = self._request()
+        if request is not None and request != self._last_gen_signature:
             self.generate()
+
+    def _show_mode_widgets(self) -> None:
+        """Show only the controls that belong to the current mode."""
+        mode = self.mode
+        for name, panel in self._panels.items():
+            if name == mode:
+                panel.grid()
+            else:
+                panel.grid_remove()
+        if mode == "password":
+            self._policy_frame.grid()
+            self._notes.grid_remove()
+        else:
+            self._policy_frame.grid_remove()
+            self._notes.grid(pady=(8 if mode == "pin" else 0, 8))
+        if mode == "pin":
+            self.strength_bar.grid_remove()
+            self._warning_label.pack(fill="x", before=self._crack_label)
+        else:
+            self.strength_bar.grid()
+            self._warning_label.pack_forget()
+
+    def _on_mode_changed(self) -> None:
+        # Never leave one mode's secret on screen under another mode's controls.
+        self.show_results([])
+        self._last_gen_signature = None
+        self._height_before_drawer = None
+        self._show_mode_widgets()
+        self.refresh()
+        if self._ready and self.problem() is None:
+            self.generate()
+        self._fit_window()
+
+    def _fit_window(self) -> None:
+        """Resize an open drawer, and grow the window if controls would be cut off."""
+        if self._drawer_open:
+            self._drawer_content.update_idletasks()
+            self._drawer_clip.configure(height=self._drawer_content.winfo_reqheight())
+        self.root.update_idletasks()
+        width, height = self.root.winfo_width(), self.root.winfo_height()
+        limit = max(480, self.root.winfo_screenheight() - 80)
+        needed = min(self.root.winfo_reqheight(), limit)
+        if width > 100 and height < needed:
+            self.root.geometry(f"{width}x{needed}")
 
     def refresh(self) -> None:
         """Sync slider, symbol field state, strength readout, drawer summary & errors."""
@@ -1716,6 +2056,13 @@ class PasswordGeneratorApp:
                 self.numbers[name] = value
                 if name == "length":
                     self.length_slider.set(value)
+                elif name == "passphrase_words":
+                    self.words_slider.set(value)
+
+        for name, buttons in self._segments.items():
+            current = str(self.vars[name].get())
+            for value, button in buttons.items():
+                button.set_variant("selected" if value == current else "ghost")
 
         symbols_on = bool(self.vars["symbols"].get())
         self.symbols_entry.configure(state="normal" if symbols_on else "disabled")
@@ -1738,15 +2085,23 @@ class PasswordGeneratorApp:
         self._last_problem = problem
 
     def _refresh_strength(self) -> None:
-        options = self.current_options()
+        count = self._keyspace()
         prefix = "Strength of current settings:"
-        if options is None or generator.find_problem(options):
+        if count is None:
             self.strength.set(f"{prefix} -")
             self._entropy_label.configure(text="Invalid policy", fg=self.theme.weak)
             self.strength_bar.set_level(0.0, "weak")
+            self._crack_label.configure(text="")
             return
 
-        bits = generator.estimate_entropy(options)
+        bits = math.log2(count)  # from the exact count, never a formula
+        self._crack_label.configure(text=self._crack_text(count))
+        if self.mode == "pin":
+            # A PIN gets no strength label or meter: the lockout protects it.
+            self.strength.set(f"{prefix} {bits:.1f} bits")
+            self._entropy_label.configure(text=f"{bits:.1f} bits", fg=self.theme.fg_muted)
+            self.strength_bar.set_level(0.0, "weak")
+            return
         label = generator.strength_label(bits)
         floored = math.floor(bits * 10) / 10
         self.strength.set(f"{prefix} {floored:.1f} bits ({label})")
@@ -1757,17 +2112,22 @@ class PasswordGeneratorApp:
         self.strength_bar.set_level(generator.strength_ratio(bits), label)
 
     def _refresh_drawer_summary(self) -> None:
+        policy = []
+        if self.mode == "password":
+            policy = [
+                "Each set" if self.vars["require_each"].get() else "Any set",
+                "Repeats" if self.vars["allow_repeats"].get() else "No repeats",
+            ]
         parts = [
-            "Each set" if self.vars["require_each"].get() else "Any set",
-            "Repeats" if self.vars["allow_repeats"].get() else "No repeats",
+            *policy,
             f"Qty {self.numbers['quantity']}",
             f"Clear {self.numbers['clear_seconds']}s" if self.numbers["clear_seconds"] else "Clear off",
         ]
         self.drawer_header.set_summary(" · ".join(parts))
 
-    def _on_slider_change(self, length: int) -> None:
-        if length != self._parse("length"):
-            self.vars["length"].set(str(length))
+    def _on_slider_change(self, name: str, value: int) -> None:
+        if value != self._parse(name):
+            self.vars[name].set(str(value))
 
     def _nudge_number(self, name: str, delta: int) -> None:
         low, high = settings.LIMITS[name]
@@ -1841,18 +2201,19 @@ class PasswordGeneratorApp:
     # -- Generating, Masking & Batch Results ---------------------------------
 
     def generate(self, event: tk.Event | None = None) -> None:
-        """Generate password(s) for the current settings, or shake if invalid."""
-        if self.problem():
+        """Generate for the current mode and settings, or shake if invalid."""
+        request = self._request()
+        if request is None:
             if self._ready:
                 self._shake_error()
             return
-        options = self.current_options()
-        qty = self._parse("quantity")
-        if options is None or qty is None:
-            return
-        passwords = generator.generate_passwords(options, qty)
-        self._last_gen_signature = (options, qty)
-        self.show_results(passwords)
+        options, quantity = request
+        if isinstance(options, generator.PassphraseOptions):
+            results = generator.generate_passphrases(options, self.words, quantity)
+        else:
+            results = generator.generate_passwords(options, quantity)
+        self._last_gen_signature = request
+        self.show_results(results)
 
     def show_results(self, passwords: list[str]) -> None:
         """Display primary password in the focal well and extra rows below."""
@@ -1860,6 +2221,11 @@ class PasswordGeneratorApp:
             child.destroy()
         self._batch_rows = []
         self.entries = []
+        self._wraps = [(self.vault_entry, self._vault_wrap)]
+        self._vault_wrap.grid_remove()
+        self._vault_wrap.full_text = ""  # type: ignore[attr-defined]
+        self._vault_wrap.configure(text="")
+        self.vault_entry.grid()
 
         if not passwords:
             self._set_vault_text("")
@@ -1907,6 +2273,11 @@ class PasswordGeneratorApp:
                 entry.configure(state="readonly")
                 entry.bind("<MouseWheel>", self._on_entry_wheel)
                 entry.grid(row=0, column=1, sticky="ew", padx=(4, 8))
+                wrap = self._wrapping_label(row_frame)
+                wrap.configure(bg=t.input_bg, fg=t.fg, font=f.mono)
+                wrap.grid(row=0, column=1, sticky="ew", padx=(4, 8))
+                wrap.grid_remove()
+                self._wraps.append((entry, wrap))
 
                 copy_btn = FlatButton(
                     row_frame,
@@ -1948,6 +2319,19 @@ class PasswordGeneratorApp:
         self.reveal_button.set_text("Show" if masked else "Hide")
         for entry in self.entries:
             entry.configure(show=mask)
+        # A passphrase is often longer than the field, so a shown one wraps.
+        wrapped = not masked and self.mode == "passphrase" and bool(self.entries)
+        for entry, label in self._wraps:
+            label.full_text = entry.get() if wrapped else ""  # type: ignore[attr-defined]
+            if wrapped:
+                entry.grid_remove()
+                label.grid()
+                self._wrap(label)
+            else:
+                label.grid_remove()
+                label.configure(text="")  # keep no readable copy in a hidden widget
+                entry.grid()
+        self._schedule_fit()
 
     # -- Scrolling for Batch List --------------------------------------------
 

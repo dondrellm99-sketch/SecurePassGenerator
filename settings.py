@@ -19,7 +19,14 @@ _THEME_ALIASES = {
     "light": "swiss",
 }
 
+MODES = ("password", "passphrase", "pin")
+
 DEFAULTS: dict[str, Any] = {
+    "mode": "password",
+    "pin_length": 6,
+    "passphrase_words": 6,
+    "passphrase_separator": "hyphen",
+    "passphrase_capitalize": False,
     "length": 16,
     "uppercase": True,
     "lowercase": True,
@@ -41,6 +48,15 @@ LIMITS: dict[str, tuple[int, int]] = {
     "length": (generator.MIN_LENGTH, generator.MAX_LENGTH),
     "quantity": (generator.MIN_QUANTITY, generator.MAX_QUANTITY),
     "clear_seconds": (0, 300),
+    # Only 4, 6 and 8 are accepted. Other values inside the range use the default.
+    "pin_length": (min(generator.PIN_LENGTHS), max(generator.PIN_LENGTHS)),
+    "passphrase_words": (generator.MIN_WORDS, generator.MAX_WORDS),
+}
+
+# Allowed values for each text setting with a fixed list.
+CHOICES: dict[str, tuple[str, ...]] = {
+    "mode": MODES,
+    "passphrase_separator": tuple(generator.SEPARATORS),
 }
 
 
@@ -103,6 +119,15 @@ def _coerce_theme(value: object, default: str) -> str:
     return default
 
 
+def _coerce_choice(value: object, choices: tuple[str, ...], default: str) -> str:
+    """Match a saved word against the allowed ones, ignoring case and spaces."""
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in choices:
+            return normalized
+    return default
+
+
 def sanitize_settings(raw: object) -> dict[str, Any]:
     """Apply Postel's law: tolerate partial, wrong-type, or out-of-range inputs.
 
@@ -120,6 +145,10 @@ def sanitize_settings(raw: object) -> dict[str, Any]:
         if key in LIMITS:
             low, high = LIMITS[key]
             result[key] = _clamp_int(value, low, high, default)
+            if key == "pin_length" and result[key] not in generator.PIN_LENGTHS:
+                result[key] = default
+        elif key in CHOICES:
+            result[key] = _coerce_choice(value, CHOICES[key], default)
         elif key == "theme":
             result[key] = _coerce_theme(value, default)
         elif isinstance(default, bool):

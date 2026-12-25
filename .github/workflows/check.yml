@@ -73,7 +73,14 @@ jobs:
       - name: Install PyInstaller
         run: python -m pip install pyinstaller==6.22.3
       - name: Build pwgen.exe
-        run: python -m PyInstaller --onefile --windowed --name pwgen app.py
+        run: python -m PyInstaller --onefile --windowed --name pwgen --add-data "wordlists/eff_large_wordlist.txt:wordlists" app.py
+      - name: Check the wordlist is inside
+        shell: pwsh
+        run: |
+          if (-not (pyi-archive_viewer -l dist\pwgen.exe | Select-String "eff_large_wordlist")) {
+            Write-Output "::error::The wordlist is missing from pwgen.exe"
+            exit 1
+          }
       - name: Start the program, then close it
         shell: pwsh
         run: |
