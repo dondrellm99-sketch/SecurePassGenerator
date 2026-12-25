@@ -267,11 +267,10 @@ class WindowTests(unittest.TestCase):
         self.put("reduced_motion", True)  # the drawer opens at once
         self.window.toggle_drawer()
         self.root.update()
+        self.assert_nothing_cut_off("drawer opened")
         for mode in ("pin", "passphrase", "password", "pin", "password"):
             self.click("mode", mode)
-            limit = self.root.winfo_screenheight() - 80
-            needed = min(self.root.winfo_reqheight(), limit)
-            self.assertGreaterEqual(self.root.winfo_height(), needed, mode)
+            self.assert_nothing_cut_off(mode)
             drawer = self.window._drawer_content.winfo_reqheight()
             self.assertEqual(self.window._drawer_clip.winfo_height(), drawer, mode)
 
@@ -280,10 +279,29 @@ class WindowTests(unittest.TestCase):
         self.put("passphrase_words", "10")
         self.put("quantity", "20")
         self.put("show_passwords", True)
+        self.assert_nothing_cut_off("long passphrases shown")
+
+    def assert_nothing_cut_off(self, when):
+        """The window must become as tall as its contents, up to the screen."""
+
+        def missing():
+            limit = self.root.winfo_screenheight() - 80
+            return min(self.root.winfo_reqheight(), limit) - self.root.winfo_height()
+
+        at_once = missing()
+        # The app fits the window a moment after its contents change.
         settled = time.time() + 0.5
         self.pump_while(lambda: time.time() < settled)
-        needed = min(self.root.winfo_reqheight(), self.root.winfo_screenheight() - 80)
-        self.assertGreaterEqual(self.root.winfo_height(), needed)
+        if at_once > 0 and os.environ.get("GITHUB_ACTIONS"):
+            print(f"\n::notice::{when}: {at_once}px short at first, "
+                  f"{max(0, missing())}px after 0.5s")
+        self.assertLessEqual(
+            missing(),
+            0,
+            f"{when}: window {self.root.winfo_height()}, contents "
+            f"{self.root.winfo_reqheight()}, screen {self.root.winfo_screenheight()}, "
+            f"largest allowed {self.root.maxsize()}",
+        )
 
     def test_other_programs_see_the_copy_and_the_auto_clear(self):
         password = self.copy_first_password()

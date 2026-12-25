@@ -2195,6 +2195,9 @@ class PasswordGeneratorApp:
             if not self._drawer_open:
                 self._drawer_clip.configure(height=0)
                 self._drawer_clip.grid_remove()
+            else:
+                # The window height worked out above can fall short, so check it.
+                self._schedule_fit()
 
         self.animator.animate("drawer_expand", 180, step, on_done=done, easing=ease_in_out_cubic)
 
