@@ -1,8 +1,8 @@
 """Tkinter desktop window for the password generator. Run with: python app.py
 
-A quiet, flat engineering utility supporting dual toggleable themes (Dark
-Obsidian and Crisp Swiss), live policy validation/regeneration, and restrained
-Tkinter motion that respects the persisted `reduced_motion` preference.
+A quiet, flat engineering utility supporting dual toggleable themes (Matte
+Forest Green and Crisp Swiss), live policy validation/regeneration, and
+restrained Tkinter motion that respects the persisted `reduced_motion` setting.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import font as tkfont
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from typing import Any, Callable
 
 import generator
@@ -64,37 +64,49 @@ class Theme:
     hover: str
     border: str
     divider: str
-    fg: str
-    fg_muted: str
-    fg_dim: str
+    text: str
+    muted: str
+    dim: str
     accent: str
     accent_hover: str
-    accent_fg: str
-    weak: str
-    fair: str
+    accent_active: str
+    accent_text: str
+    warn: str
+    danger: str
     strong: str
     mono_ui: bool
 
+    def strength_color(self, label: str) -> str:
+        """Return the semantic color for a strength tier ('weak', 'fair', 'strong')."""
+        if label == "weak":
+            return self.danger
+        if label == "fair":
+            return self.warn
+        if label == "strong":
+            return self.strong
+        return self.dim
+
 
 THEMES: dict[str, Theme] = {
-    "obsidian": Theme(
-        name="obsidian",
-        label="Obsidian",
-        bg="#0B0D10",
-        surface="#12151B",
-        input_bg="#0D1015",
-        hover="#191E27",
-        border="#232A34",
-        divider="#1C222B",
-        fg="#E6EDF3",
-        fg_muted="#8B949E",
-        fg_dim="#5A6370",
-        accent="#22D3EE",
-        accent_hover="#38DCF5",
-        accent_fg="#0B0D10",
-        weak="#E5534B",
-        fair="#D29922",
-        strong="#3FB950",
+    "forest": Theme(
+        name="forest",
+        label="Forest",
+        bg="#111613",
+        surface="#18201B",
+        input_bg="#141A16",
+        hover="#202B24",
+        border="#2A362E",
+        divider="#222D26",
+        text="#E6EBE8",
+        muted="#93A399",
+        dim="#6E7F74",
+        accent="#3D7A57",
+        accent_hover="#498E66",
+        accent_active="#316346",
+        accent_text="#F2F7F4",
+        warn="#B8863B",
+        danger="#B84A4A",
+        strong="#3D7A57",
         mono_ui=True,
     ),
     "swiss": Theme(
@@ -106,14 +118,15 @@ THEMES: dict[str, Theme] = {
         hover="#ECECE8",
         border="#141414",
         divider="#DFDFD8",
-        fg="#141414",
-        fg_muted="#52524E",
-        fg_dim="#7A7A74",
+        text="#141414",
+        muted="#555555",
+        dim="#767670",
         accent="#D61F26",
         accent_hover="#B8181E",
-        accent_fg="#FFFFFF",
-        weak="#D61F26",
-        fair="#9A5B00",
+        accent_active="#961318",
+        accent_text="#FFFFFF",
+        warn="#B45309",
+        danger="#B91C1C",
         strong="#1A7F37",
         mono_ui=False,
     ),
@@ -385,7 +398,7 @@ class FlatButton(tk.Canvas):
         self._on_disabled_click = on_disabled_click
         self._variant = variant
         self._surface_key = surface_key
-        self._theme = THEMES["obsidian"]
+        self._theme = THEMES["forest"]
         self._fonts = build_fonts(self.winfo_toplevel(), self._theme)
         self._disabled = False
         self._hovered = False
@@ -500,27 +513,35 @@ class FlatButton(tk.Canvas):
         if self._disabled:
             fill = getattr(t, self._surface_key)
             outline = t.divider
-            fg = t.fg_dim
+            fg = t.dim
         elif self._variant == "primary":
-            fill = t.accent_hover if (self._hovered or self._pressed) else t.accent
-            outline = t.fg if self._focused else fill
-            fg = t.accent_fg
+            fill = (
+                t.accent_active
+                if self._pressed
+                else (t.accent_hover if self._hovered else t.accent)
+            )
+            outline = t.text if self._focused else fill
+            fg = t.accent_text
         elif self._variant == "selected":
             fill = t.hover
-            outline = t.fg if self._focused else t.accent
-            fg = t.fg
+            outline = t.text if self._focused else t.accent
+            fg = t.text
         elif self._variant == "ghost":
             fill = t.hover if (self._hovered or self._pressed) else getattr(t, self._surface_key)
             outline = t.accent if self._focused else t.border
-            fg = t.fg if (self._hovered or self._confirming) else t.fg_muted
+            fg = t.text if (self._hovered or self._confirming) else t.muted
         else:
             fill = t.hover if (self._hovered or self._pressed) else t.surface
             outline = t.accent if self._focused else t.border
-            fg = t.fg
+            fg = t.text
 
-        self.create_rectangle(0, 0, w - 1, h - 1, fill=fill, outline=outline, width=1)
+        self.create_rectangle(
+            0, 0, w - 1, h - 1, fill=fill, outline=outline, width=1, tags=("btn_bg",)
+        )
         font = self._fonts.small if h <= 28 else self._fonts.button
-        self.create_text(w / 2.0, h / 2.0, text=self._text, fill=fg, font=font)
+        self.create_text(
+            w / 2.0, h / 2.0, text=self._text, fill=fg, font=font, tags=("btn_label",)
+        )
 
 
 class FlatCheckbox(tk.Canvas):
@@ -547,7 +568,7 @@ class FlatCheckbox(tk.Canvas):
         self._var = variable
         self._text = text
         self._surface_key = surface_key
-        self._theme = THEMES["obsidian"]
+        self._theme = THEMES["forest"]
         self._fonts = build_fonts(self.winfo_toplevel(), self._theme)
         self._hovered = False
         self._pressed = False
@@ -607,13 +628,17 @@ class FlatCheckbox(tk.Canvas):
         cy = h / 2.0
 
         if self._hovered:
-            self.create_rectangle(0, 0, w - 1, h - 1, fill=t.hover, outline="")
+            self.create_rectangle(
+                0, 0, w - 1, h - 1, fill=t.hover, outline="", tags=("cb_hover",)
+            )
 
         bx1, by1 = 4, round(cy - 7)
         bx2, by2 = bx1 + 14, by1 + 14
         box_fill = t.accent if checked else t.input_bg
         box_outline = t.accent if (checked or self._focused) else t.border
-        self.create_rectangle(bx1, by1, bx2, by2, fill=box_fill, outline=box_outline, width=1)
+        self.create_rectangle(
+            bx1, by1, bx2, by2, fill=box_fill, outline=box_outline, width=1, tags=("cb_box",)
+        )
 
         if checked:
             self.create_line(
@@ -623,19 +648,21 @@ class FlatCheckbox(tk.Canvas):
                 by1 + 10.2,
                 bx1 + 11.0,
                 by1 + 4.2,
-                fill=t.accent_fg,
+                fill=t.accent_text,
                 width=1.8,
                 capstyle=tk.PROJECTING,
                 joinstyle=tk.MITER,
+                tags=("cb_check",),
             )
 
         self.create_text(
             bx2 + 9,
             cy,
             text=self._text,
-            fill=t.fg if checked else t.fg_muted,
+            fill=t.text if checked else t.muted,
             font=self._fonts.label,
             anchor="w",
+            tags=("cb_label",),
         )
 
 
@@ -662,7 +689,7 @@ class FlatSlider(tk.Canvas):
         self._high = high
         self._value = 16
         self._on_change = on_change
-        self._theme = THEMES["obsidian"]
+        self._theme = THEMES["forest"]
         self._dragging = False
         self._focused = False
         self._pad = 8
@@ -740,9 +767,9 @@ class FlatSlider(tk.Canvas):
         x1, x2 = self._pad, w - self._pad
         tx = self._value_to_x(self._value)
 
-        self.create_line(x1, cy, x2, cy, fill=t.border, width=2)
+        self.create_line(x1, cy, x2, cy, fill=t.border, width=2, tags=("slider_track",))
         if tx > x1:
-            self.create_line(x1, cy, tx, cy, fill=t.accent, width=2)
+            self.create_line(x1, cy, tx, cy, fill=t.accent, width=2, tags=("slider_fill",))
 
         r = 5
         self.create_rectangle(
@@ -750,9 +777,10 @@ class FlatSlider(tk.Canvas):
             cy - r,
             tx + r,
             cy + r,
-            fill=t.accent if (self._dragging or self._focused) else t.surface,
+            fill=t.accent_active if self._dragging else (t.accent if self._focused else t.surface),
             outline=t.accent,
             width=1.5,
+            tags=("slider_thumb",),
         )
 
 
@@ -761,7 +789,7 @@ class FlatStrengthBar(tk.Canvas):
 
     def __init__(self, parent: tk.Misc):
         super().__init__(parent, width=180, height=3, highlightthickness=0, borderwidth=0)
-        self._theme = THEMES["obsidian"]
+        self._theme = THEMES["forest"]
         self._ratio = 0.0
         self._tone = "strong"
         self.bind("<Configure>", lambda _e: self._redraw())
@@ -783,11 +811,11 @@ class FlatStrengthBar(tk.Canvas):
             return
         self.delete("all")
         t = self._theme
-        self.create_rectangle(0, 0, w, h, fill=t.divider, outline="")
+        self.create_rectangle(0, 0, w, h, fill=t.divider, outline="", tags=("bar_track",))
         fill_w = round(w * self._ratio)
         if fill_w > 0:
-            color = getattr(t, self._tone, t.fg_dim)
-            self.create_rectangle(0, 0, fill_w, h, fill=color, outline="")
+            color = t.strength_color(self._tone)
+            self.create_rectangle(0, 0, fill_w, h, fill=color, outline="", tags=("bar_fill",))
 
 
 class DrawerHeader(tk.Canvas):
@@ -804,7 +832,7 @@ class DrawerHeader(tk.Canvas):
             takefocus=True,
         )
         self._on_toggle = on_toggle
-        self._theme = THEMES["obsidian"]
+        self._theme = THEMES["forest"]
         self._fonts = build_fonts(self.winfo_toplevel(), self._theme)
         self._expanded = False
         self._hovered = False
@@ -874,7 +902,9 @@ class DrawerHeader(tk.Canvas):
 
         fill = t.hover if self._hovered else t.surface
         outline = t.accent if self._focused else ""
-        self.create_rectangle(0, 0, w - 1, h - 1, fill=fill, outline=outline, width=1 if outline else 0)
+        self.create_rectangle(
+            0, 0, w - 1, h - 1, fill=fill, outline=outline, width=1 if outline else 0, tags=("drawer_bg",)
+        )
 
         # Crisp '+' or '-' indicator
         glyph = "\u2212" if self._expanded else "+"
@@ -882,27 +912,30 @@ class DrawerHeader(tk.Canvas):
             14,
             cy,
             text=glyph,
-            fill=t.accent if self._expanded else t.fg,
+            fill=t.accent if self._expanded else t.text,
             font=self._fonts.button,
             anchor="w",
+            tags=("drawer_glyph",),
         )
         title = "ADVANCED POLICY" if t.mono_ui else "Advanced Policy"
         self.create_text(
             32,
             cy,
             text=title,
-            fill=t.fg,
+            fill=t.text,
             font=self._fonts.section,
             anchor="w",
+            tags=("drawer_title",),
         )
         if self._summary and not self._expanded:
             self.create_text(
                 w - 14,
                 cy,
                 text=self._summary,
-                fill=t.fg_dim,
+                fill=t.dim,
                 font=self._fonts.small,
                 anchor="e",
+                tags=("drawer_summary",),
             )
 
 
@@ -945,9 +978,14 @@ class PasswordGeneratorApp:
         self._ready = False
         self._batch_rows: list[tuple[tk.Frame, tk.Label, tk.Entry, FlatButton]] = []
 
-        self.theme: Theme = THEMES[saved["theme"]]
+        self.theme: Theme = THEMES[settings.normalize_theme(saved.get("theme"))]
         self.fonts: FontSet = build_fonts(root, self.theme)
         self.animator = Animator(root, lambda: bool(self.vars["reduced_motion"].get()))
+        self._style = ttk.Style(root)
+        try:
+            self._style.theme_use("clam")
+        except tk.TclError:
+            pass
 
         root.title("Password Generator")
         root.minsize(540, 440)
@@ -974,7 +1012,7 @@ class PasswordGeneratorApp:
         self.compact = room < SHORT_SCREEN
 
         self._build_widgets()
-        self.apply_theme()
+        self._apply_theme()
 
         for name, variable in self.vars.items():
             if name == "theme":
@@ -1122,7 +1160,7 @@ class PasswordGeneratorApp:
         self.theme_button = FlatButton(
             right,
             animator=self.animator,
-            text="Obsidian",
+            text="Forest",
             command=self.toggle_theme,
             variant="ghost",
             width=80,
@@ -1267,7 +1305,12 @@ class PasswordGeneratorApp:
         )
         self.canvas.grid(row=0, column=0, sticky="nsew")
 
-        self._batch_scroll = tk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
+        self._batch_scroll = ttk.Scrollbar(
+            area,
+            orient="vertical",
+            command=self.canvas.yview,
+            style="Flat.Vertical.TScrollbar",
+        )
         self._batch_scroll.grid(row=0, column=1, sticky="ns")
 
         def show_position(first: str, last: str) -> None:
@@ -1734,35 +1777,64 @@ class PasswordGeneratorApp:
     # -- Theme & Motion Preferences ------------------------------------------
 
     def toggle_theme(self) -> None:
-        nxt = "swiss" if self.vars["theme"].get() == "obsidian" else "obsidian"
+        nxt = "swiss" if settings.normalize_theme(self.vars["theme"].get()) == "forest" else "forest"
         self.vars["theme"].set(nxt)
 
     def toggle_reduced_motion(self) -> None:
         self.vars["reduced_motion"].set(not self.vars["reduced_motion"].get())
 
     def _on_theme_var(self) -> None:
-        raw = str(self.vars["theme"].get()).strip().lower()
-        name = raw if raw in THEMES else "obsidian"
+        name = settings.normalize_theme(self.vars["theme"].get())
         if name != self.theme.name:
             self.theme = THEMES[name]
             self.fonts = build_fonts(self.root, self.theme)
-            self.apply_theme()
+            self._apply_theme()
 
     def _on_motion_var(self) -> None:
         reduced = bool(self.vars["reduced_motion"].get())
         self.motion_button.set_text("Static" if reduced else "Motion")
 
     def apply_theme(self) -> None:
+        """Public alias delegating to _apply_theme()."""
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
         t = self.theme
         f = self.fonts
         self.root.configure(bg=t.bg)
         self.main.configure(bg=t.bg)
 
+        # Configure ttk styles (batch scrollbar) cleanly from single-source tokens.
+        self._style.configure(
+            "Flat.Vertical.TScrollbar",
+            background=t.border,
+            troughcolor=t.bg,
+            bordercolor=t.border,
+            darkcolor=t.border,
+            lightcolor=t.border,
+            arrowcolor=t.muted,
+            gripcount=0,
+            borderwidth=1,
+            relief="flat",
+        )
+        self._style.map(
+            "Flat.Vertical.TScrollbar",
+            background=[
+                ("disabled", t.divider),
+                ("pressed", t.accent_active),
+                ("active", t.accent_hover),
+            ],
+            arrowcolor=[
+                ("disabled", t.dim),
+                ("active", t.text),
+            ],
+        )
+
         for frame in (self._header_bar, self._header_right, self._footer, self._footer_top):
             frame.configure(bg=t.bg)
-        self._title_label.configure(bg=t.bg, fg=t.fg, font=f.title)
-        self._status_label.configure(bg=t.bg, fg=t.fg_muted, font=f.small)
-        self._shortcut_label.configure(bg=t.bg, fg=t.fg_dim, font=f.small)
+        self._title_label.configure(bg=t.bg, fg=t.text, font=f.title)
+        self._status_label.configure(bg=t.bg, fg=t.muted, font=f.small)
+        self._shortcut_label.configure(bg=t.bg, fg=t.dim, font=f.small)
 
         reduced = bool(self.vars["reduced_motion"].get())
         self.motion_button.set_text("Static" if reduced else "Motion")
@@ -1800,11 +1872,11 @@ class PasswordGeneratorApp:
         for frame in self._surface_frames:
             frame.configure(bg=t.surface)
         for label in self._field_labels:
-            label.configure(bg=t.surface, fg=t.fg_muted, font=f.small)
+            label.configure(bg=t.surface, fg=t.muted, font=f.small)
         for button in self._extra_buttons:
             button.apply_theme(t, f)
-        self._warning_label.configure(bg=t.surface, fg=t.fair, font=f.small)
-        self._crack_label.configure(bg=t.surface, fg=t.fg_muted, font=f.small)
+        self._warning_label.configure(bg=t.surface, fg=t.warn, font=f.small)
+        self._crack_label.configure(bg=t.surface, fg=t.muted, font=f.small)
         self._words_divider.configure(bg=t.divider)
         self.words_slider.apply_theme(t, f)
         self.capitalize_check.apply_theme(t, f)
@@ -1819,20 +1891,20 @@ class PasswordGeneratorApp:
             bg=t.input_bg,
             readonlybackground=t.input_bg,
             disabledbackground=t.input_bg,
-            fg=t.fg,
+            fg=t.text,
             insertbackground=t.accent,
             selectbackground=t.accent,
-            selectforeground=t.accent_fg,
+            selectforeground=t.accent_text,
             font=f.vault,
         )
         self.reveal_button.apply_theme(t, f)
         self.strength_bar.apply_theme(t, f)
         for entry, label in self._wraps:
             font = f.vault if entry is self.vault_entry else f.mono
-            label.configure(bg=t.input_bg, fg=t.fg, font=font)
+            label.configure(bg=t.input_bg, fg=t.text, font=font)
 
-        self._error_box.configure(bg=t.input_bg, highlightbackground=t.weak, highlightcolor=t.weak)
-        self._error_label.configure(bg=t.input_bg, fg=t.weak, font=f.small)
+        self._error_box.configure(bg=t.input_bg, highlightbackground=t.danger, highlightcolor=t.danger)
+        self._error_label.configure(bg=t.input_bg, fg=t.danger, font=f.small)
 
         for btn in (
             self.copy_button,
@@ -1847,7 +1919,7 @@ class PasswordGeneratorApp:
             btn.apply_theme(t, f)
 
         for lbl in (self._length_label, self._sym_label, self._qty_label, self._clr_label):
-            lbl.configure(bg=t.surface, fg=t.fg_muted, font=f.small)
+            lbl.configure(bg=t.surface, fg=t.muted, font=f.small)
 
         for entry in (
             self.length_entry,
@@ -1859,11 +1931,11 @@ class PasswordGeneratorApp:
             entry.configure(
                 bg=t.input_bg,
                 disabledbackground=t.surface,
-                fg=t.fg,
-                disabledforeground=t.fg_dim,
+                fg=t.text,
+                disabledforeground=t.dim,
                 insertbackground=t.accent,
                 selectbackground=t.accent,
-                selectforeground=t.accent_fg,
+                selectforeground=t.accent_text,
                 highlightbackground=t.border,
                 highlightcolor=t.accent,
                 font=f.mono,
@@ -1883,13 +1955,13 @@ class PasswordGeneratorApp:
         self.canvas.configure(bg=t.input_bg, highlightbackground=t.border, highlightcolor=t.border)
         for row_frame, idx_lbl, row_entry, row_btn in self._batch_rows:
             row_frame.configure(bg=t.input_bg)
-            idx_lbl.configure(bg=t.input_bg, fg=t.fg_dim, font=f.small)
+            idx_lbl.configure(bg=t.input_bg, fg=t.dim, font=f.small)
             row_entry.configure(
                 bg=t.input_bg,
                 readonlybackground=t.input_bg,
-                fg=t.fg,
+                fg=t.text,
                 selectbackground=t.accent,
-                selectforeground=t.accent_fg,
+                selectforeground=t.accent_text,
                 font=f.mono,
             )
             row_btn.apply_theme(t, f)
@@ -2101,7 +2173,7 @@ class PasswordGeneratorApp:
         prefix = "Strength of current settings:"
         if count is None:
             self.strength.set(f"{prefix} -")
-            self._entropy_label.configure(text="Invalid policy", fg=self.theme.weak)
+            self._entropy_label.configure(text="Invalid policy", fg=self.theme.danger)
             self.strength_bar.set_level(0.0, "weak")
             self._crack_label.configure(text="")
             return
@@ -2111,7 +2183,7 @@ class PasswordGeneratorApp:
         if self.mode == "pin":
             # A PIN gets no strength label or meter: the lockout protects it.
             self.strength.set(f"{prefix} {bits:.1f} bits")
-            self._entropy_label.configure(text=f"{bits:.1f} bits", fg=self.theme.fg_muted)
+            self._entropy_label.configure(text=f"{bits:.1f} bits", fg=self.theme.muted)
             self.strength_bar.set_level(0.0, "weak")
             return
         label = generator.strength_label(bits)
@@ -2119,7 +2191,7 @@ class PasswordGeneratorApp:
         self.strength.set(f"{prefix} {floored:.1f} bits ({label})")
         self._entropy_label.configure(
             text=f"{floored:.1f} bits · {label.capitalize()}",
-            fg=getattr(self.theme, label),
+            fg=self.theme.strength_color(label),
         )
         self.strength_bar.set_level(generator.strength_ratio(bits), label)
 
@@ -2265,7 +2337,7 @@ class PasswordGeneratorApp:
                     row_frame,
                     text=f"{idx:02d}",
                     bg=t.input_bg,
-                    fg=t.fg_dim,
+                    fg=t.dim,
                     font=f.small,
                     width=3,
                     anchor="w",
@@ -2277,9 +2349,9 @@ class PasswordGeneratorApp:
                     font=f.mono,
                     bg=t.input_bg,
                     readonlybackground=t.input_bg,
-                    fg=t.fg,
+                    fg=t.text,
                     selectbackground=t.accent,
-                    selectforeground=t.accent_fg,
+                    selectforeground=t.accent_text,
                     borderwidth=0,
                     highlightthickness=0,
                     exportselection=False,
@@ -2289,7 +2361,7 @@ class PasswordGeneratorApp:
                 entry.bind("<MouseWheel>", self._on_entry_wheel)
                 entry.grid(row=0, column=1, sticky="ew", padx=(4, 8))
                 wrap = self._wrapping_label(row_frame)
-                wrap.configure(bg=t.input_bg, fg=t.fg, font=f.mono)
+                wrap.configure(bg=t.input_bg, fg=t.text, font=f.mono)
                 wrap.grid(row=0, column=1, sticky="ew", padx=(4, 8))
                 wrap.grid_remove()
                 self._wraps.append((entry, wrap))

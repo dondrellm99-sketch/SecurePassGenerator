@@ -68,13 +68,13 @@ On Windows, use `py app.py`.
 
 ## Themes & motion
 
-Preferences are persisted in `settings.json` as `"theme": "obsidian" | "swiss"`
+Preferences are persisted in `settings.json` as `"theme": "forest" | "swiss"`
 and `"reduced_motion": true | false`.
 
-- **Dark Obsidian (`obsidian`):** flat dark canvas (`#0B0D10`), elevated card
-  surface (`#12151B`), `1px` hairline borders (`#232A34`), primary ink
-  (`#E6EDF3`), and cyan (`#22D3EE`) used sparingly for active focus, selection,
-  and the primary Copy CTA.
+- **Matte Forest Green (`forest`):** flat forest dark canvas (`#111613`), card
+  surface (`#18201B`), `1px` hairline borders (`#2A362E`), primary ink
+  (`#E6EBE8`), muted text (`#93A399`), and matte forest accent (`#3D7A57`) used
+  sparingly for active focus, selection, and the primary Copy CTA.
 - **Crisp Swiss (`swiss`):** off-white canvas (`#F6F6F4`), crisp white cards
   (`#FFFFFF`), `1px` hairline rules (`#141414`), primary ink (`#141414`), and
   Swiss red (`#D61F26`) used sparingly for active focus and the primary Copy CTA.
@@ -91,7 +91,7 @@ and `"reduced_motion": true | false`.
 | Regenerate password | `Enter` or `Ctrl+R` | `Enter` or `⌘R` |
 | Copy primary password | `Ctrl+Shift+C` (or `Ctrl+C` without selection) | `⌘⇧C` (or `⌘C` without selection) |
 | Show / hide password | `Ctrl+H` or `Ctrl+E` | `⌘E` or `⌘⇧H` |
-| Switch Obsidian / Swiss theme | `Ctrl+T` | `⌘T` |
+| Switch Forest / Swiss theme | `Ctrl+T` | `⌘T` |
 | Toggle reduced motion | `Ctrl+Shift+M` | `⌘⇧M` |
 
 On screens too short to show everything, such as 768 pixels high, the shortcut

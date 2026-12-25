@@ -502,14 +502,14 @@ class SettingsTests(unittest.TestCase):
         self.assertIs(loaded["uppercase"], True)
         self.assertIs(loaded["require_each"], True)
 
-    def test_postels_law_handles_wrong_types_and_theme_aliases(self):
+    def test_postels_law_handles_wrong_types_and_theme_normalization(self):
         payload = {
             "length": True,
             "quantity": "not-a-number",
             "clear_seconds": float("nan"),
             "uppercase": 123,
             "custom_symbols": ["!"],
-            "theme": "light",
+            "theme": "obsidian",
             "reduced_motion": "invalid",
         }
         loaded = settings.sanitize_settings(payload)
@@ -518,11 +518,18 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(loaded["clear_seconds"], settings.DEFAULTS["clear_seconds"])
         self.assertIs(loaded["uppercase"], settings.DEFAULTS["uppercase"])
         self.assertEqual(loaded["custom_symbols"], settings.DEFAULTS["custom_symbols"])
-        self.assertEqual(loaded["theme"], "swiss")
+        self.assertEqual(loaded["theme"], "forest")
         self.assertIs(loaded["reduced_motion"], False)
 
-        self.assertEqual(settings.sanitize_settings({"theme": "dark"})["theme"], "obsidian")
-        self.assertEqual(settings.sanitize_settings({"theme": "neon"})["theme"], "obsidian")
+        for fallback_theme in ("obsidian", "forest", "", None, "dark", "light", "neon", 123):
+            self.assertEqual(
+                settings.sanitize_settings({"theme": fallback_theme})["theme"],
+                "forest",
+                fallback_theme,
+            )
+        self.assertEqual(settings.sanitize_settings({})["theme"], "forest")
+        self.assertEqual(settings.sanitize_settings({"theme": "swiss"})["theme"], "swiss")
+        self.assertEqual(settings.sanitize_settings({"theme": "  SWISS "})["theme"], "swiss")
         self.assertEqual(settings.sanitize_settings({"length": 1})["length"], generator.MIN_LENGTH)
         self.assertEqual(settings.sanitize_settings({"length": 24.6})["length"], 25)
 

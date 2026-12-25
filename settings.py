@@ -11,13 +11,7 @@ from typing import Any
 
 import generator
 
-THEMES = ("obsidian", "swiss")
-_THEME_ALIASES = {
-    "obsidian": "obsidian",
-    "dark": "obsidian",
-    "swiss": "swiss",
-    "light": "swiss",
-}
+THEMES = ("forest", "swiss")
 
 MODES = ("password", "passphrase", "pin")
 
@@ -39,7 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "quantity": 1,
     "clear_seconds": 30,
     "show_passwords": False,
-    "theme": "obsidian",
+    "theme": "forest",
     "reduced_motion": False,
 }
 
@@ -110,13 +104,16 @@ def _coerce_bool(value: object, default: bool) -> bool:
     return default
 
 
-def _coerce_theme(value: object, default: str) -> str:
-    """Normalize a saved theme identifier to 'obsidian' or 'swiss'."""
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in _THEME_ALIASES:
-            return _THEME_ALIASES[normalized]
-    return default
+def normalize_theme(value: object) -> str:
+    """Normalize any stored theme value: 'swiss' stays 'swiss'; everything else -> 'forest'."""
+    if isinstance(value, str) and value.strip().lower() == "swiss":
+        return "swiss"
+    return "forest"
+
+
+def _coerce_theme(value: object, _default: str = "forest") -> str:
+    """Normalize a saved theme identifier to 'forest' or 'swiss'."""
+    return normalize_theme(value)
 
 
 def _coerce_choice(value: object, choices: tuple[str, ...], default: str) -> str:
