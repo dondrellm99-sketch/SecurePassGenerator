@@ -98,8 +98,10 @@ replaces the single file from the first.
 Do not combine `--onefile` and `--windowed` on macOS. PyInstaller has announced
 that version 7 will block it.
 
-The macOS commands were tested with PyInstaller 6.22.3 and Homebrew Python 3.15.
-The Windows command has not been tested. When building on macOS:
+Tested with PyInstaller 6.22.3: on macOS with Homebrew Python 3.15, and on
+Windows by the GitHub check, which opens the built `pwgen.exe` and closes it.
+
+When building on macOS:
 
 - A warning about ignoring `/usr/lib/libobjc.A.dylib` is expected. That library
   is part of macOS.
