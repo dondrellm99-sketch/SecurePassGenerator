@@ -299,6 +299,9 @@ class WindowTests(unittest.TestCase):
             self.root.update()
             return self.root.winfo_reqheight()
 
+        # Both sizes are pretended, since some test machines have short screens.
+        self.window.close()
+        self.open_window(tallest=900)
         usual = open_height()
         self.window.close()
         self.open_window(tallest=645)

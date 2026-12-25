@@ -967,7 +967,7 @@ class PasswordGeneratorApp:
         self._segments: dict[str, dict[str, FlatButton]] = {}
 
         # Screens too short for the whole window (768 pixels high, say) get smaller
-        # margins and no shortcut hints, so Advanced Policy is not cut off.
+        # spacing and no shortcut hints, so Advanced Policy is not cut off.
         self.compact = root.maxsize()[1] < SHORT_SCREEN
 
         self._build_widgets()
@@ -1085,10 +1085,11 @@ class PasswordGeneratorApp:
         self.main.pack(fill="both", expand=True)
         self.main.columnconfigure(0, minsize=524, weight=1)
 
-        self._build_header(self.main).grid(row=0, column=0, sticky="ew", pady=(0, 12))
-        self._build_vault(self.main).grid(row=1, column=0, sticky="ew", pady=(0, 10))
-        self._build_controls(self.main).grid(row=2, column=0, sticky="ew", pady=(0, 10))
-        self._build_drawer(self.main).grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        gap = 6 if self.compact else 10
+        self._build_header(self.main).grid(row=0, column=0, sticky="ew", pady=(0, gap + 2))
+        self._build_vault(self.main).grid(row=1, column=0, sticky="ew", pady=(0, gap))
+        self._build_controls(self.main).grid(row=2, column=0, sticky="ew", pady=(0, gap))
+        self._build_drawer(self.main).grid(row=3, column=0, sticky="ew", pady=(0, gap))
         self._build_footer(self.main).grid(row=4, column=0, sticky="ew")
 
     def _build_header(self, parent: tk.Misc) -> tk.Frame:
@@ -1129,7 +1130,7 @@ class PasswordGeneratorApp:
         return bar
 
     def _build_vault(self, parent: tk.Misc) -> tk.Frame:
-        card = tk.Frame(parent, padx=14, pady=12, highlightthickness=1, borderwidth=0)
+        card = tk.Frame(parent, padx=14, pady=8 if self.compact else 12, highlightthickness=1, borderwidth=0)
         card.columnconfigure(0, weight=1)
         self._vault_card = card
 
@@ -1289,7 +1290,7 @@ class PasswordGeneratorApp:
         return area
 
     def _build_controls(self, parent: tk.Misc) -> tk.Frame:
-        card = tk.Frame(parent, padx=14, pady=12, highlightthickness=1, borderwidth=0)
+        card = tk.Frame(parent, padx=14, pady=8 if self.compact else 12, highlightthickness=1, borderwidth=0)
         card.columnconfigure(0, weight=1)
         self._controls_card = card
         self._panels = {

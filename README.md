@@ -95,7 +95,7 @@ and `"reduced_motion": true | false`.
 | Toggle reduced motion | `Ctrl+Shift+M` | `⌘⇧M` |
 
 On screens too short to show everything, such as 768 pixels high, the shortcut
-hints at the bottom are hidden and the outer margins are smaller.
+hints at the bottom are hidden and the spacing is tighter.
 
 ## Configuration & security invariants
 
